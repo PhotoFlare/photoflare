@@ -405,6 +405,7 @@ QScrollBar::handle {
     </property>
     <addaction name="separator"/>
     <addaction name="actionCheck_for_updates"/>
+    <addaction name="actionPhotoFlare_Studio"/>
     <addaction name="actionDonate"/>
     <addaction name="actionAbout"/>
    </widget>
@@ -2057,6 +2058,14 @@ QDockWidget { border-right: 1px solid palette(mid); }</string>
   <action name="actionDonate">
    <property name="text">
     <string>Donate</string>
+   </property>
+  </action>
+  <action name="actionPhotoFlare_Studio">
+   <property name="text">
+    <string>PhotoFlare Studio</string>
+   </property>
+   <property name="statusTip">
+    <string>Layers, 16-bit editing and more in our one-time-purchase editor</string>
    </property>
   </action>
   <action name="actionAcquire_image">

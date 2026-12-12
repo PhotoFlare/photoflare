@@ -2582,6 +2582,12 @@ void MainWindow::on_actionDonate_triggered()
     QDesktopServices::openUrl(QUrl(link));
 }
 
+void MainWindow::on_actionPhotoFlare_Studio_triggered()
+{
+    QString link = "https://photoflare.io/studio";
+    QDesktopServices::openUrl(QUrl(link));
+}
+
 void MainWindow::on_actionAbout_triggered()
 {
     aboutDialog dialog(this);

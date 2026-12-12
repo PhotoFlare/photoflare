@@ -229,6 +229,7 @@ private slots:
     void on_actionIndexed_Mode_triggered();
     void on_actionRGB_Mode_triggered();
     void on_actionDonate_triggered();
+    void on_actionPhotoFlare_Studio_triggered();
     void on_actionAutomatic_Crop_triggered();
 
     void on_actionNegative_triggered();

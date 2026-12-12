@@ -86,6 +86,7 @@ aboutDialog::aboutDialog(QWidget *parent) :
     ui->appVersion->setText("v"+qApp->applicationVersion()+" "+tr("Community Edition"));
     ui->appDescription->setText(tr("A simple but featureful editor."));
     ui->appUrl->setText(tr("<a href='https://www.photoflare.io'>https://www.photoflare.io</a>"));
+    ui->studioLink->setText(tr("Need layers and 16-bit editing? <a href='https://photoflare.io/studio'>Try PhotoFlare Studio</a>"));
 }
 
 aboutDialog::~aboutDialog()
