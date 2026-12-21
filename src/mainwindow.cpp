@@ -17,7 +17,8 @@
 
 // Main window class for the Photoflare application.
 
-//#include <QDebug>
+//#include <QFileInfo>
+#include <QDebug>
 
 #include <QClipboard>
 #include <QFileDialog>
@@ -150,6 +151,54 @@ MainWindow::MainWindow() :
     FilterManager::instance();
 
     ui->setupUi(this);
+    if (!qEnvironmentVariableIsEmpty("PHOTOFLARE_IMAGE_GENERATOR")) {
+        auto *action = new QAction(tr("Generate Image…"), this);
+        ui->menuFile->insertAction(ui->actionOpen, action);
+        auto *process = new QProcess(this);
+        process->setStandardErrorFile(QProcess::nullDevice());
+        connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                showError(tr("Could not start the image generator."));
+        });
+        connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus status) {
+            const QString path = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
+            if (code != 0 || status != QProcess::NormalExit) {
+                showError(tr("Image generation failed."));
+                return;
+            }
+            if (path.isEmpty())
+                return; // User cancelled.
+            const QFileInfo file(path);
+            QImageReader reader(path);
+            const QSize size = reader.size();
+            if (!file.isAbsolute() || file.absolutePath() != process->workingDirectory()
+                    || !file.isFile() || file.isSymLink()
+                    || !QStringList{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+                                    QStringLiteral("webp")}.contains(file.suffix().toLower())
+                    || !reader.canRead() || size.isEmpty() || qint64(size.width()) * size.height() > 24000000) {
+                showError(tr("Expected a readable image up to 24 MP beside the generator script."));
+                return;
+            }
+            openFile(path);
+        });
+        connect(action, &QAction::triggered, this, [this, process]() {
+            if (process->state() != QProcess::NotRunning)
+                return;
+            const QFileInfo script(qEnvironmentVariable("PHOTOFLARE_IMAGE_GENERATOR"));
+            if (!script.isAbsolute() || !script.isFile()) {
+                showError(tr("Configure an absolute path to a Python generator."));
+                return;
+            }
+            process->setWorkingDirectory(script.absolutePath());
+            #ifdef Q_OS_WIN
+            const QString python = QStringLiteral("python");
+            #else
+            const QString python = QStringLiteral("python3");
+            #endif
+            process->start(python, {QStringLiteral("-I"), QStringLiteral("-X"),
+                                    QStringLiteral("utf8"), script.absoluteFilePath()});
+        });
+    }
 
     // Add Settings Widgets to the Dock
     addSettingsWidgets();
