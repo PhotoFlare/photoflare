@@ -66,6 +66,10 @@ public:
     // to duplicate the selection drawing logic.
     std::function<void(QPainter &)> drawSelectionFn;
 
+    // Runs before drawing so a repaint that beats the update timer can't show
+    // paint outside the selection.
+    std::function<void()> beforePaintFn;
+
     QRectF boundingRect() const override
     {
         return m_image ? QRectF(m_image->rect()) : QRectF();
@@ -74,6 +78,7 @@ public:
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *) override
     {
         if (!m_image) return;
+        if (beforePaintFn) beforePaintFn();
 
         const QRect exposed = option->exposedRect.toAlignedRect().intersected(m_image->rect());
         if (exposed.isEmpty()) return;
@@ -170,6 +175,7 @@ public:
         canvas->m_selection = &this->selection;
         canvas->m_selectionVisible = this->isSelectionVisible;
         canvas->drawSelectionFn = [this](QPainter &painter){ drawSelection(painter); };
+        canvas->beforePaintFn = [this](){ applySelectionMask(); };
         addItem(canvas);
 
         q->setStyleSheet("background-color: rgb(160, 160, 160);");
@@ -311,10 +317,9 @@ public:
             updateTimer->start();
     }
 
-    void flushPendingUpdate()
+    // Only call once all tool QPainter scopes on d->image have unwound.
+    void applySelectionMask()
     {
-        // Apply selection mask now — all tool QPainter scopes have unwound by
-        // the time this timer callback fires, so it is safe to replace d->image.
         if (pendingSelectionMask) {
             pendingSelectionMask = false;
             if (!selection.isEmpty() && !preStrokeSnapshot.isNull()) {
@@ -329,6 +334,11 @@ public:
                 image = result;
             }
         }
+    }
+
+    void flushPendingUpdate()
+    {
+        applySelectionMask();
         QRect dirty = pendingDirtyRect;
         pendingDirtyRect = QRect();
         if (pendingOverlayUpdate) {
@@ -436,6 +446,13 @@ public:
             int s_x = static_cast<int>(event->scenePos().x());
             int s_y = static_cast<int>(event->scenePos().y());
             currentTool->onMouseRelease(QPoint(s_x, s_y));
+            // The history entry must hold the masked result, so don't wait for
+            // the update timer.
+            applySelectionMask();
+            // Masking detaches the image even if it reverted every change (e.g.
+            // painting entirely outside the selection).
+            if (!preStrokeSnapshot.isNull() && image == preStrokeSnapshot)
+                image = preStrokeSnapshot;
             // Guard against tools that emit painted() without actually modifying
             // pixels (e.g. PointerTool selection/resize/move operations).
             // QImage::cacheKey() is O(1): it changes only when the image data is
@@ -443,7 +460,7 @@ public:
             // emissions without an open QPainter leave the key unchanged.
             const bool pixelsActuallyChanged = q->historyList.isEmpty() ||
                 (image.cacheKey() != q->historyList.at(q->historyIndex).cacheKey());
-            if(q->selection().size()==0 && imageChanged && pixelsActuallyChanged)
+            if(imageChanged && pixelsActuallyChanged)
             {
                 q->onContentChanged();
                 q->contentChanged();
