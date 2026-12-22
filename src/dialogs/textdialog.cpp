@@ -40,6 +40,13 @@ textDialog::textDialog(QWidget *parent) :
     ui->emptyWarning->hide();
     ui->alignleftButton->setChecked(true);
 
+    // Connected before readSettings() so restored text reaches the preview too.
+    ui->textPreview->setTextFormat(Qt::PlainText);
+    connect(ui->plainTextEdit, &QPlainTextEdit::textChanged, this, [this, sample = ui->textPreview->text()]() {
+        const QString text = ui->plainTextEdit->toPlainText();
+        ui->textPreview->setText(text.isEmpty() ? sample : text);
+    });
+
     if(SETTINGS->getMemParamsEnabled())
     {
         //Read Dialog settings
