@@ -243,6 +243,7 @@ QScrollBar::handle {
     <addaction name="actionBright_Contrast"/>
     <addaction name="actionHue_variation"/>
     <addaction name="actionColour_balance"/>
+    <addaction name="actionWhite_Balance"/>
     <addaction name="actionGamma_correct"/>
     <addaction name="separator"/>
     <addaction name="actionAuto_levels"/>
@@ -1529,6 +1530,11 @@ QDockWidget { border-right: 1px solid palette(mid); }</string>
   <action name="actionColour_balance">
    <property name="text">
     <string>Colour Balance...</string>
+   </property>
+  </action>
+  <action name="actionWhite_Balance">
+   <property name="text">
+    <string>White Balance...</string>
    </property>
   </action>
   <action name="actionGamma_correct">
