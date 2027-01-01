@@ -91,6 +91,7 @@
 #include "dialogs/outerframedialog.h"
 #include "dialogs/dropshadowdialog.h"
 #include "dialogs/huedialog.h"
+#include "dialogs/whitebalancedialog.h"
 #include "dialogs/compressiondialog.h"
 #include "dialogs/transparentdialog.h"
 #include "dialogs/batchdialog.h"
@@ -1793,6 +1794,20 @@ void MainWindow::on_actionHue_variation_triggered()
             {
                 applyFilteredImage(widget, widget->image(), FilterManager::instance()->hue(widget->image(), dlg.degrees()));
             }
+        }
+    }
+}
+
+void MainWindow::on_actionWhite_Balance_triggered()
+{
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (widget)
+    {
+        WhiteBalanceDialog dlg(this, widget->image());
+        if (dlg.exec())
+        {
+            applyFilteredImage(widget, widget->image(),
+                               FilterManager::instance()->applyWhiteBalance(widget->image(), dlg.gains()));
         }
     }
 }

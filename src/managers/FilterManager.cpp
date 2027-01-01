@@ -34,6 +34,7 @@
 #include <QHash>
 #include <QVector>
 #include <climits>
+#include <cmath>
 #include <utility>
 
 //#include <QElapsedTimer>
@@ -689,6 +690,121 @@ QImage FilterManager::setGamma(const QImage &image, double gamma)
     delete magickImage;
 
     return modifiedImage;
+}
+
+FilterManager::WhiteBalanceGains
+FilterManager::gainsForTemperatureTint(int temperature, int tint)
+{
+    // Log-space mapping with t, u in -1..1:
+    //   ln R =  0.35 t + 0.175 u
+    //   ln G =          - 0.35  u
+    //   ln B = -0.35 t + 0.175 u
+    // Warm (t > 0) raises red and lowers blue; magenta (u > 0) raises
+    // red/blue and lowers green. The log gains sum to zero, so the
+    // geometric mean gain is 1. At full temperature the R/B gain ratio
+    // is exp(0.7) ~= 2.01; at full tint the (R,B)/G ratio is
+    // exp(0.525) ~= 1.69.
+    const double t = qBound(-100, temperature, 100) / 100.0;
+    const double u = qBound(-100, tint, 100) / 100.0;
+    WhiteBalanceGains gains;
+    gains.red = std::exp(0.35 * t + 0.175 * u);
+    gains.green = std::exp(-0.35 * u);
+    gains.blue = std::exp(-0.35 * t + 0.175 * u);
+    return gains;
+}
+
+FilterManager::WhiteBalanceGains
+FilterManager::autoWhiteBalanceGains(const QImage &image)
+{
+    WhiteBalanceGains gains; // identity
+    if (image.isNull())
+        return gains;
+
+    // Alpha-weighted channel means of the straight colours. For a
+    // premultiplied channel c_p = c * a / 255, the alpha-weighted sum
+    // of the straight colour is sum(a * c) = 255 * sum(c_p), so the
+    // means can be accumulated straight from the premultiplied pixels
+    // without unpremultiplying (and its rounding) per pixel.
+    const QImage premultiplied =
+        image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    double sumAlpha = 0.0;
+    double sumRed = 0.0;
+    double sumGreen = 0.0;
+    double sumBlue = 0.0;
+    for (int y = 0; y < premultiplied.height(); ++y) {
+        const QRgb *line =
+            reinterpret_cast<const QRgb *>(premultiplied.constScanLine(y));
+        for (int x = 0; x < premultiplied.width(); ++x) {
+            const int a = qAlpha(line[x]);
+            if (a == 0)
+                continue;
+            sumAlpha += a;
+            sumRed += qRed(line[x]);
+            sumGreen += qGreen(line[x]);
+            sumBlue += qBlue(line[x]);
+        }
+    }
+    if (sumAlpha <= 0.0)
+        return gains;
+
+    const double meanRed = 255.0 * sumRed / sumAlpha;
+    const double meanGreen = 255.0 * sumGreen / sumAlpha;
+    const double meanBlue = 255.0 * sumBlue / sumAlpha;
+    if (meanRed <= 0.0 || meanGreen <= 0.0 || meanBlue <= 0.0)
+        return gains;
+
+    // Gray world: drive every channel mean to the common average.
+    // Clamping is applied last, so a clamped result may not be fully
+    // neutral -- that is deliberate, to avoid extreme corrections on
+    // strongly coloured scenes.
+    const double mean = (meanRed + meanGreen + meanBlue) / 3.0;
+    gains.red = qBound(0.5, mean / meanRed, 2.0);
+    gains.green = qBound(0.5, mean / meanGreen, 2.0);
+    gains.blue = qBound(0.5, mean / meanBlue, 2.0);
+    return gains;
+}
+
+QImage FilterManager::applyWhiteBalance(const QImage &image,
+                                        const WhiteBalanceGains &gains)
+{
+    if (image.isNull())
+        return image;
+    if (gains.red == 1.0 && gains.green == 1.0 && gains.blue == 1.0)
+        return image; // identity: exact no-op, no rounding round-trip
+
+    // Work on premultiplied pixels and unpremultiply by hand, so the
+    // gains act on straight (unassociated) colour values and the
+    // alpha channel is preserved exactly.
+    QImage result = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int a = qAlpha(pixel);
+            if (a == 0) {
+                line[x] = qRgba(0, 0, 0, 0);
+                continue;
+            }
+            // Unpremultiply (premultiplied channel <= alpha by format),
+            // apply the gain, clamp, then repremultiply.
+            const int r = qBound(0, qRound(qMin(255, (qRed(pixel) * 255 + a / 2) / a)
+                                           * gains.red), 255);
+            const int g = qBound(0, qRound(qMin(255, (qGreen(pixel) * 255 + a / 2) / a)
+                                           * gains.green), 255);
+            const int b = qBound(0, qRound(qMin(255, (qBlue(pixel) * 255 + a / 2) / a)
+                                           * gains.blue), 255);
+            line[x] = qRgba((r * a + 127) / 255,
+                            (g * a + 127) / 255,
+                            (b * a + 127) / 255, a);
+        }
+    }
+    return result;
+}
+
+QImage FilterManager::applyWhiteBalance(const QImage &image,
+                                        int temperature, int tint)
+{
+    return applyWhiteBalance(image, gainsForTemperatureTint(temperature, tint));
 }
 
 QImage FilterManager::outsideFrame(const QImage &image, int width, QColor color)

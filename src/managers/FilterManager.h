@@ -60,6 +60,29 @@ public:
     QImage setSaturation(const QImage &image, int saturation);
     QImage setContrast(const QImage &image, int contrast);
     QImage setGamma(const QImage &image, double gamma);
+
+    // Per-channel multipliers for white balance. Identity is {1, 1, 1}.
+    struct WhiteBalanceGains {
+        double red = 1.0;
+        double green = 1.0;
+        double blue = 1.0;
+    };
+    // Temperature -100 (cool) .. 100 (warm), tint -100 (green) .. 100
+    // (magenta), mapped to gains in log space (see the .cpp): the three
+    // log gains sum to zero, so overall brightness is roughly kept and
+    // equal positive/negative slider values are exact inverses.
+    static WhiteBalanceGains gainsForTemperatureTint(int temperature, int tint);
+    // Gray-world estimate: alpha-weighted channel means are driven to
+    // their common average; each gain is clamped to 0.5..2.0. Returns
+    // identity gains for an empty / fully transparent image or when a
+    // channel mean is zero.
+    static WhiteBalanceGains autoWhiteBalanceGains(const QImage &image);
+    // Multiply straight (unpremultiplied) channels by the gains,
+    // clamped to 0..255. Alpha is preserved exactly and fully
+    // transparent pixels stay transparent black. Identity gains
+    // return the image unchanged.
+    QImage applyWhiteBalance(const QImage &image, const WhiteBalanceGains &gains);
+    QImage applyWhiteBalance(const QImage &image, int temperature, int tint);
     QImage emboss(const QImage &image);
     QImage trim(const QImage &image);
     QImage gaussianNoise(const QImage &image);
