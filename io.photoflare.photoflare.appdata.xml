@@ -48,9 +48,21 @@
         <description>
           <ul>
             <li>Added support for opening iPhone HEIC/HEIF photos.</li>
+            <li>Added tolerance and opacity options to the Paint Bucket tool.</li>
+            <li>Added a loading spinner for long running filters.</li>
+            <li>Enabled multi-threaded filters on Windows.</li>
             <li>The font preview in the Text dialog now updates as you type.</li>
             <li>Fixed undo not being available while painting inside a selection.</li>
             <li>Fixed images being closed or marked as saved when saving failed or was cancelled.</li>
+            <li>Fixed the Paint Bucket filling from the wrong point or when clicking outside a selection.</li>
+            <li>Fixed copy and paste of Magic Wand selections.</li>
+            <li>Fixed the Colour Picker sampling the wrong location.</li>
+            <li>Fixed Stamp tool default settings and stamping beyond the image edges.</li>
+            <li>Fixed Smudge and Blur tools darkening semi-transparent pixels.</li>
+            <li>Fixed Select All followed by Crop reducing the image to a single pixel.</li>
+            <li>Fixed losing a pixel when resizing after changing units.</li>
+            <li>Fixed the default contrast in Batch processing altering images.</li>
+            <li>Fixed crashes when closing an image during a fill or when a filter fails.</li>
             <li>Added a PhotoFlare Studio link to the Help menu.</li>
             <li>Fixed OpenGL issues in the Snap package.</li>
           </ul>
