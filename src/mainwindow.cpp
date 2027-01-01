@@ -1749,6 +1749,9 @@ void MainWindow::on_actionSelect_all_triggered()
     if (widget)
     {
         widget->selectAll();
+        // Keep the Pointer tool's selection in sync, otherwise Crop and
+        // Fill Rect act on its stale (initially 1x1) rectangle.
+        MOUSE_POINTER->restoreSelection(QPolygon(widget->selection().boundingRect()));
     }
 }
 
