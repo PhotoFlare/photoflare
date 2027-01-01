@@ -20,6 +20,7 @@
 
 #include <QImage>
 #include <QGraphicsEffect>
+#include <array>
 
 class FilterManagerPrivate;
 class ChannelType;
@@ -60,6 +61,10 @@ public:
     QImage setSaturation(const QImage &image, int saturation);
     QImage setContrast(const QImage &image, int contrast);
     QImage setGamma(const QImage &image, double gamma);
+    // Tone curves: luts[0] is the combined RGB curve (applied first),
+    // luts[1..3] are the red, green and blue channel curves.
+    QImage applyCurves(const QImage &image,
+                       const std::array<std::array<quint8, 256>, 4> &luts);
     QImage emboss(const QImage &image);
     QImage trim(const QImage &image);
     QImage gaussianNoise(const QImage &image);

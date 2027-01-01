@@ -244,6 +244,7 @@ QScrollBar::handle {
     <addaction name="actionHue_variation"/>
     <addaction name="actionColour_balance"/>
     <addaction name="actionGamma_correct"/>
+    <addaction name="actionCurves"/>
     <addaction name="separator"/>
     <addaction name="actionAuto_levels"/>
     <addaction name="actionAuto_contrast"/>
@@ -1534,6 +1535,11 @@ QDockWidget { border-right: 1px solid palette(mid); }</string>
   <action name="actionGamma_correct">
    <property name="text">
     <string>Gamma Correct...</string>
+   </property>
+  </action>
+  <action name="actionCurves">
+   <property name="text">
+    <string>Curves...</string>
    </property>
   </action>
   <action name="actionAuto_levels">
