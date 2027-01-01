@@ -50,6 +50,7 @@ public:
     void setImageOriginal(const QImage &image);
     void setImage(const QImage &image);
     QImage image() const;
+    quint64 imageGeneration() const;
     void onCursorChanged(QCursor cursor);
     void onSelectionChanged(QPolygon poly);
     void setImagePath(QString path);
@@ -100,6 +101,7 @@ protected:
 private:
     PaintWidgetPrivate *d;
     QList<QImage> historyList;
+    quint64 m_imageGeneration = 0;
     int historyIndex;
     QProgressIndicator *progressIndicator;
     RulerWidget *m_hRuler  = nullptr;

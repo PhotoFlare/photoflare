@@ -752,12 +752,18 @@ void PaintWidget::setImageOriginal(const QImage &image)
 {
     // Replace the image without creating any undo steps
     d->setImage(image);
+    ++m_imageGeneration;
     updateRulers();
 }
 
 QImage PaintWidget::image() const
 {
     return d->image;
+}
+
+quint64 PaintWidget::imageGeneration() const
+{
+    return m_imageGeneration;
 }
 
 void PaintWidget::onCursorChanged(QCursor cursor)
@@ -1014,6 +1020,7 @@ void PaintWidget::wheelEvent(QWheelEvent *event)
 
 void PaintWidget::onContentChanged()
 {
+    ++m_imageGeneration;
 
     for(int i=historyList.size() - 1; i > historyIndex; i--)
     {
@@ -1035,6 +1042,7 @@ void PaintWidget::revert()
 {
     historyIndex = 0;
     d->setImage(historyList.at(historyIndex));
+    ++m_imageGeneration;
     updateRulers();
     this->contentChanged();
 }
@@ -1045,6 +1053,7 @@ void PaintWidget::undo()
     {
         historyIndex--;
         d->setImage(historyList.at(historyIndex));
+        ++m_imageGeneration;
         updateRulers();
         this->contentChanged();
     }
@@ -1056,6 +1065,7 @@ void PaintWidget::redo()
     {
         historyIndex++;
         d->setImage(historyList.at(historyIndex));
+        ++m_imageGeneration;
         updateRulers();
         this->contentChanged();
     }

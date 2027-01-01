@@ -441,11 +441,14 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
     connect(worker, &FilterWorker::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), postProcess, original](QImage image) {
+    const quint64 generation = widget->imageGeneration();
+    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), postProcess, original, generation](QImage image) {
         if (widget) {
+            if (widget->imageGeneration() == generation) {
             applyFilteredImage(widget, original, image);
             if (postProcess)
                 postProcess(widget);
+            }
             widget->setEnabled(true);
         }
         updateBusyState();
@@ -495,9 +498,11 @@ void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
     connect(worker, &FilterWorkerMP::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), original](QImage image) {
+    const quint64 generation = widget->imageGeneration();
+    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), original, generation](QImage image) {
         if (widget) {
-            applyFilteredImage(widget, original, image);
+            if (widget->imageGeneration() == generation)
+                applyFilteredImage(widget, original, image);
             widget->setEnabled(true);
         }
         updateBusyState();
@@ -678,10 +683,12 @@ void MainWindow::showFilterDialog(IFilterPlugin* plugin)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &PluginFilterWorker::process);
+    const quint64 generation = w->imageGeneration();
     connect(worker, &PluginFilterWorker::filterProcessFinished,
-            this, [this, w = QPointer<PaintWidget>(w), original](QImage image) {
+            this, [this, w = QPointer<PaintWidget>(w), original, generation](QImage image) {
         if (w) {
-            applyFilteredImage(w, original, image);
+            if (w->imageGeneration() == generation)
+                applyFilteredImage(w, original, image);
             w->setEnabled(true);
         }
         updateBusyState();
@@ -2966,7 +2973,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
+    const quint64 generation = widget->imageGeneration();
+    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel, generation](QImage filled) {
         if (!sel.isEmpty()) {
             QPainterPath inside;
             inside.addPolygon(sel);
@@ -2978,7 +2986,7 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        if (widget)
+        if (widget && widget->imageGeneration() == generation)
             widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
@@ -3012,7 +3020,8 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
+    const quint64 generation = widget->imageGeneration();
+    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel, generation](QImage filled) {
         if (!sel.isEmpty()) {
             QPainterPath inside;
             inside.addPolygon(sel);
@@ -3024,7 +3033,7 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        if (widget)
+        if (widget && widget->imageGeneration() == generation)
             widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
