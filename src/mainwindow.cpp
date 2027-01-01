@@ -2928,6 +2928,18 @@ void MainWindow::on_toolButtonPaintBucket_clicked()
         widget->setPaintTool(PAINT_BUCKET);
 }
 
+static bool isOutsideSelection(const QPolygon &sel, const QPoint &pos)
+{
+    if (sel.isEmpty())
+        return false;
+
+    QPainterPath inside;
+    inside.addPolygon(sel);
+    inside.closeSubpath();
+    // Test the pixel centre, as the selection outline runs along pixel corners
+    return !inside.contains(QPointF(pos) + QPointF(0.5, 0.5));
+}
+
 void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
 {
     const QColor color = ui->colorBoxWidget->primaryColor();
@@ -2937,6 +2949,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
 
     const QImage snapshot = widget->image();
     const QPolygon sel = widget->selection();
+    if (isOutsideSelection(sel, pos))
+        return;
 
     QThread *thread = new QThread();
     FloodFillWorker *worker = new FloodFillWorker();
@@ -2978,6 +2992,8 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
 
     const QImage snapshot = widget->image();
     const QPolygon sel = widget->selection();
+    if (isOutsideSelection(sel, pos))
+        return;
 
     QThread *thread = new QThread();
     FloodFillWorker *worker = new FloodFillWorker();
