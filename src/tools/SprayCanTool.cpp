@@ -187,18 +187,13 @@ void SprayCanTool::onMouseRelease(const QPoint &pos)
 
 QCursor SprayCanTool::getCursor()
 {
-    QImage pattern(d->radius, d->radius, QImage::Format_ARGB32);
-    pattern.fill(Qt::transparent);
-    int w = pattern.width();
-    QPixmap pixmap(QSize(w/1.5,w/1.5));
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    QPen pen = QPen(QBrush(), 1, Qt::DashLine);
-    pen.setColor(Qt::gray);
-    painter.setPen(pen);
-    painter.drawEllipse(pixmap.rect());
-    pixmap.setDevicePixelRatio(qApp->devicePixelRatio());
-    return QCursor(pixmap);
+    // The spray pattern is radius x radius image pixels, so the cursor
+    // diameter is radius * zoom, like Blur/Smudge/Stamp. It previously
+    // used radius/1.5 with no zoom factor at all.
+    int width = d->radius * m_scale;
+    if(width < 5)
+        width = 5;
+    return brushCursor(width);
 }
 
 

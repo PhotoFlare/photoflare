@@ -201,7 +201,7 @@ void RulerWidget::paintEvent(QPaintEvent *)
         if (screenPos > length)
             break;
         if (screenPos >= 0.0f) {
-            int sp = static_cast<int>(screenPos);
+            int sp = static_cast<int>(std::floor(screenPos));
             if (horizontal)
                 p.drawLine(sp, height() - minorTickLen, sp, height() - 1);
             else
@@ -215,7 +215,9 @@ void RulerWidget::paintEvent(QPaintEvent *)
         if (screenPos > length)
             break;
         if (screenPos >= -1.0f) {
-            int sp = static_cast<int>(screenPos);
+            // floor, not truncation: a tick at -0.5 must land at -1,
+            // not be pulled onto 0.
+            int sp = static_cast<int>(std::floor(screenPos));
             if (horizontal) {
                 p.drawLine(sp, height() - majorTickLen, sp, height() - 1);
                 // Label: draw just to the right of the tick mark, near top

@@ -43,6 +43,7 @@
 #include <QDir>
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
+#include <QtMath>
 
 #include "./tools/PaintBrushTool.h"
 #include "./tools/PaintBrushAdvTool.h"
@@ -418,7 +419,7 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
     if(widget)
     worker->setImage(widget->image());
     worker->setDoubleVal(dV);
-    worker->setParent(this);
+    worker->setMainWindow(this);
     worker->moveToThread(thread);
 
     const QImage original = widget ? widget->image() : QImage();
@@ -453,7 +454,7 @@ void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
     if(widget)
     worker->setImage(widget->image());
     worker->setDoubleVal(dV);
-    worker->setParent(this);
+    worker->setMainWindow(this);
     worker->moveToThread(thread);
 
     const QImage original = widget ? widget->image() : QImage();
@@ -1320,7 +1321,17 @@ void MainWindow::on_actionPaste_as_new_image_triggered()
         PaintWidget *widget = getCurrentPaintWidget();
         if (widget)
         {
-            widget->setImage(clipboard->image());
+            // The pasted image is this tab's starting image, not an edit
+            // of the blank white placeholder: setImage() made Undo
+            // return to blank white. Reset the history baseline to the
+            // pasted image, but keep the tab marked unsaved.
+            widget->setImageOriginal(clipboard->image());
+            widget->clearUndoHistory();
+            ui->actionUndo->setEnabled(widget->isUndoEnabled());
+            ui->actionRedo->setEnabled(widget->isRedoEnabled());
+            ui->actionSave->setEnabled(true);
+            if (ui->mdiArea->currentSubWindow())
+                ui->mdiArea->currentSubWindow()->setWindowModified(true);
         }
     }
     else if (mimeData->hasUrls())
@@ -1402,7 +1413,15 @@ void MainWindow::on_actionDuplicate_triggered()
         PaintWidget *widget = getCurrentPaintWidget();
         if (widget)
         {
-            widget->setImage(oldwidget->image());
+            // As paste-as-new above: the duplicate is the starting
+            // image, not an edit of a blank placeholder.
+            widget->setImageOriginal(oldwidget->image());
+            widget->clearUndoHistory();
+            ui->actionUndo->setEnabled(widget->isUndoEnabled());
+            ui->actionRedo->setEnabled(widget->isRedoEnabled());
+            ui->actionSave->setEnabled(true);
+            if (ui->mdiArea->currentSubWindow())
+                ui->mdiArea->currentSubWindow()->setWindowModified(true);
         }
     }
 }
@@ -2293,14 +2312,19 @@ void MainWindow::on_actionGmicQt_triggered()
 void MainWindow::getPrevZoomFromScale(QString scaletext)
 {
     int count = this->zoomCombo->count();
-    for(int i=count;i>0;i--)
+    // i > 1: index 0 is the custom-percentage slot, not a preset.
+    for(int i=count;i>1;i--)
     {
         int a = this->zoomCombo->itemText(i-1).replace("%","").toInt();
         int b = scaletext.replace("%","").toInt();
 
         if((a != 0) && a < b)
         {
-            this->zoomCombo->setCurrentIndex(i);
+            // i-1, not i: a was read from itemText(i-1). Setting i
+            // selected the next entry up (a separator or the preset
+            // above the intended one) and only appeared to work because
+            // the old zoom-out handler then decremented again.
+            this->zoomCombo->setCurrentIndex(i-1);
             break;
         }
     }
@@ -2324,52 +2348,35 @@ void MainWindow::getNextZoomFromScale(QString scaletext)
 
 void MainWindow::on_actionZoom_in_triggered()
 {
-    if(this->zoomCombo->currentIndex()==0)
-    {
-        getNextZoomFromScale(this->zoomCombo->currentText());
-    }
-    else
-    {
-        if(this->zoomCombo->currentIndex()+1 < this->zoomCombo->count() && this->zoomCombo->currentIndex()>0)
-        {
-            this->zoomCombo->setCurrentIndex(this->zoomCombo->currentIndex()+1);
-        }
-
-        if(this->zoomCombo->currentText() == "")
-        {
-            this->zoomCombo->setCurrentIndex(this->zoomCombo->currentIndex()+1);
-        }
-    }
-
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    {
-        widget->setScale(this->zoomCombo->currentText());
-    }
+    if (!widget)
+        return;
+    // Step from the widget's actual scale, not the combo index: the
+    // combo contains separator entries and a custom-percentage slot
+    // (index 0), so index arithmetic landed on separators and relied
+    // on ""-text checks to skip them. floor() so a custom 65.9% steps
+    // to 66% while an exact 66% steps to 75%.
+    const int currentPercent = qFloor(widget->getScale() * 100.0f);
+    getNextZoomFromScale(QString::number(currentPercent).append("%"));
+    if (this->zoomCombo->currentIndex() == 0)
+        return; // already at/above the largest preset; keep current zoom
+    widget->setScale(this->zoomCombo->currentText());
 }
 
 void MainWindow::on_actionZoom_out_triggered()
 {
-    if(this->zoomCombo->currentIndex()==0)
-    {
-        getPrevZoomFromScale(this->zoomCombo->currentText());
-    }
-
-    if(this->zoomCombo->currentIndex()-1 > 1)
-    {
-        this->zoomCombo->setCurrentIndex(this->zoomCombo->currentIndex()-1);
-    }
-
-    if(this->zoomCombo->currentText() == "")
-    {
-        this->zoomCombo->setCurrentIndex(this->zoomCombo->currentIndex()-1);
-    }
-
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    {
-        widget->setScale(this->zoomCombo->currentText());
-    }
+    if (!widget)
+        return;
+    // See on_actionZoom_in_triggered(). ceil() so a custom 66.4% steps
+    // down to 66% while an exact 66% steps to 50%. Below the smallest
+    // preset (e.g. an auto-fitted 5%) there is nowhere to step to, so
+    // the current zoom is kept instead of jumping up to 10%.
+    const int currentPercent = qCeil(widget->getScale() * 100.0f);
+    getPrevZoomFromScale(QString::number(currentPercent).append("%"));
+    if (this->zoomCombo->currentIndex() == 0)
+        return;
+    widget->setScale(this->zoomCombo->currentText());
 }
 
 void MainWindow::on_actionOriginal_size_triggered()
@@ -2377,8 +2384,10 @@ void MainWindow::on_actionOriginal_size_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        this->zoomCombo->setCurrentIndex(9);
-        widget->setScale(this->zoomCombo->currentText());
+        const int index = this->zoomCombo->findText("100%");
+        if (index >= 0)
+            this->zoomCombo->setCurrentIndex(index);
+        widget->setScale("100%");
     }
 }
 
@@ -2419,7 +2428,7 @@ void MainWindow::on_actionAutomate_Batch_triggered()
         QThread *thread = new QThread();
         BatchProcessWorker *worker = new BatchProcessWorker();
         worker->setParams(dialog);
-        worker->setParent(this);
+        worker->setMainWindow(this);
         worker->moveToThread(thread);
 
         connect(thread, SIGNAL(started()), worker, SLOT(process()));
@@ -2441,7 +2450,15 @@ void MainWindow::batchProcess_fileProcessFinished(QString file, QImage image)
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        widget->setImage(image);
+        // Batch result is the starting image (saved immediately below),
+        // not an edit of a blank placeholder.
+        widget->setImageOriginal(image);
+        widget->clearUndoHistory();
+        ui->actionUndo->setEnabled(widget->isUndoEnabled());
+        ui->actionRedo->setEnabled(widget->isRedoEnabled());
+        ui->actionSave->setEnabled(true);
+        if (ui->mdiArea->currentSubWindow())
+            ui->mdiArea->currentSubWindow()->setWindowModified(true);
     }
 
     if(saveImage(file,-1))
@@ -3502,15 +3519,18 @@ PaintWidget *MainWindow::createPaintWidget(const QSize &imageSize, const QColor 
 
 void MainWindow::addPaintWidget(PaintWidget *widget)
 {
-    widget->autoScale();
-    widget->showRulers(SETTINGS->value("showRulers", false).toBool());
-
     connect(widget, &PaintWidget::zoomChanged, [this] (float scale) {
         this->zoomCombo->setItemText(0, QString::number(static_cast<int>(scale*100)).append("%"));
         this->zoomCombo->setCurrentIndex(0);
     });
     connect(widget, &PaintWidget::selectionChanged, this, &MainWindow::onSelectionChanged);
+    widget->showRulers(SETTINGS->value("showRulers", false).toBool());
+    // Show the subwindow before auto-scaling: autoScale() fits to the
+    // viewport size, which is still the default widget size until the
+    // widget is added to the MDI area. Connecting zoomChanged first
+    // also means the initial fit updates the zoom combo.
     addChildWindow(widget);
+    widget->autoScale();
 }
 
 PaintWidget* MainWindow::getCurrentPaintWidget()

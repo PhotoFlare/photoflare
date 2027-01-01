@@ -19,7 +19,10 @@
 #define FILTERWORKER_H
 
 #include <QObject>
-#include "../mainwindow.h"
+#include <QImage>
+#include <QString>
+
+class MainWindow;
 
 class FilterWorker : public QObject
 {
@@ -27,7 +30,11 @@ class FilterWorker : public QObject
 public:
     //FilterWorker();
     explicit FilterWorker(QObject *parent = 0);
-    void setParent(MainWindow* parent){m_parent = parent;}
+    // Named setMainWindow, not setParent: the old name hid
+    // QObject::setParent(QObject*) without setting a QObject parent,
+    // so callers could believe ownership/affinity had been set when
+    // only this (currently unread) back-pointer was stored.
+    void setMainWindow(MainWindow* window){m_mainWindow = window;}
     void setImage(QImage image);
     void setFilter(QString filter);
     void setDoubleVal(double v);
@@ -40,7 +47,7 @@ signals:
     void filterError(const QString &message);
 
 private:
-    MainWindow* m_parent;
+    MainWindow* m_mainWindow = nullptr;
     QImage currentImage;
     QString currentFilter;
     double currentDouble;

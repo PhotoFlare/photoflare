@@ -67,8 +67,15 @@ signals:
     void overlaid(QPaintDevice *paintDevice, const QImage &overlayImage, QPainter::CompositionMode mode, QRect dirtyRect = QRect());
 
 protected:
+    // Builds the dashed circle/square brush cursor. logicalDiameter is
+    // the diameter in logical (screen) pixels, i.e. brush size already
+    // multiplied by the zoom scale by the caller.
+    static QCursor brushCursor(int logicalDiameter, bool square = false);
+
     QPaintDevice *m_paintDevice;
-    float m_scale;
+    // Must be initialised: tool setters (setWidth/setRadius) call
+    // getCursor() and can run before any PaintWidget calls setScale().
+    float m_scale = 1.0f;
 };
 
 #endif // TOOL_H

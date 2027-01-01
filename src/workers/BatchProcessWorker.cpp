@@ -28,6 +28,33 @@ BatchProcessWorker::BatchProcessWorker(QObject *parent) : QObject(parent), m_can
 {
 }
 
+void BatchProcessWorker::setParams(batchDialog* params)
+{
+    if (!params)
+        return;
+    m_params.fileList = params->fileList();
+    m_params.filterList = params->filterList();
+    m_params.outDir = params->outDir();
+    m_params.outputFormat = params->outputFormat();
+    m_params.changeImageSize = params->changeImageSize();
+    m_params.changeCanvasSize = params->changeCanvasSize();
+    m_params.imageSize = params->imageSize();
+    m_params.imageSizeUnits = params->imageSizeUnits();
+    m_params.canvasSize = params->canvasSize();
+    // backgroundColor() dereferences the combo box's current image;
+    // only read it when the canvas path will actually use it, matching
+    // the previous lazy access in process().
+    if (m_params.changeCanvasSize)
+        m_params.backgroundColor = params->backgroundColor();
+    m_params.imagePosition = params->imagePosition();
+    m_params.rotate = params->rotate();
+    m_params.flip = params->flip();
+    m_params.brightness = params->brightness();
+    m_params.saturation = params->saturation();
+    m_params.contrast = params->contrast();
+    m_params.gamma = params->gamma();
+}
+
 void BatchProcessWorker::cancel()
 {
     m_cancelled = true;
@@ -36,29 +63,29 @@ void BatchProcessWorker::cancel()
 void BatchProcessWorker:: process()
 {
     int i = 0;
-    foreach (QString file, m_params->fileList()) {
+    foreach (QString file, m_params.fileList) {
         if (m_cancelled)
             break;
         QImage image(file);
-        if(m_params->changeImageSize())
+        if(m_params.changeImageSize)
         {
-            if(!m_params->imageSizeUnits())
+            if(!m_params.imageSizeUnits)
             {
-                image = image.scaled(m_params->imageSize());
+                image = image.scaled(m_params.imageSize);
             } else {
                 image = image.scaled( QSize(
-                       image.width() * m_params->imageSize().width() / 100,
-                       image.height() * m_params->imageSize().height() / 100));
+                       image.width() * m_params.imageSize.width() / 100,
+                       image.height() * m_params.imageSize.height() / 100));
             }
         }
 
-        if(m_params->changeCanvasSize())
+        if(m_params.changeCanvasSize)
         {
-            QImage canvas (m_params->canvasSize(), QImage::Format_ARGB32_Premultiplied);
-            canvas.fill(m_params->backgroundColor());
+            QImage canvas (m_params.canvasSize, QImage::Format_ARGB32_Premultiplied);
+            canvas.fill(m_params.backgroundColor);
             QPoint pos;
             QPainter painter(&canvas);
-            switch(m_params->imagePosition())
+            switch(m_params.imagePosition)
             {
                 case LeftTop:
                     pos = QPoint(0,0);
@@ -93,7 +120,7 @@ void BatchProcessWorker:: process()
             image = canvas;
         }
 
-        foreach (QString filter, m_params->filterList()) {
+        foreach (QString filter, m_params.filterList) {
             if(filter.contains("Oil"))
                 image = FilterManager::instance()->oilPaint(image);
             if(filter.contains("Charcoal"))
@@ -176,7 +203,7 @@ void BatchProcessWorker:: process()
                 image = FilterManager::instance()->setOpacity(image,0.5);
         }
 
-        switch (m_params->rotate()) {
+        switch (m_params.rotate) {
             case Rotate90CW:
                 image = FilterManager::instance()->rotateCW(image);
                 break;
@@ -191,7 +218,7 @@ void BatchProcessWorker:: process()
                 break;
         }
 
-        switch (m_params->flip()) {
+        switch (m_params.flip) {
             case FlipVertical:
                 image = FilterManager::instance()->flipVert(image);
                 break;
@@ -202,13 +229,13 @@ void BatchProcessWorker:: process()
                 break;
         }
 
-        image = FilterManager::instance()->setBrightness(image, m_params->brightness());
-        image = FilterManager::instance()->setSaturation(image, m_params->saturation());
-        image = FilterManager::instance()->setContrast(image, m_params->contrast());
-        image = FilterManager::instance()->setGamma(image, m_params->gamma());
+        image = FilterManager::instance()->setBrightness(image, m_params.brightness);
+        image = FilterManager::instance()->setSaturation(image, m_params.saturation);
+        image = FilterManager::instance()->setContrast(image, m_params.contrast);
+        image = FilterManager::instance()->setGamma(image, m_params.gamma);
 
-        QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
+        QString newFile = m_params.outDir + "/" + QFileInfo(file).baseName()+m_params.outputFormat;
         emit fileProcessFinished(newFile, image);
-        emit batchProgress(++i, m_params->fileList().size());
+        emit batchProgress(++i, m_params.fileList.size());
     }
 }

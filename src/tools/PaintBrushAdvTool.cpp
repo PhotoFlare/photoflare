@@ -107,16 +107,7 @@ void PaintBrushAdvTool::setStep(int step)
 
 QCursor PaintBrushAdvTool::getCursor()
 {
-    QPixmap pixmap(QSize(32*m_scale,32*m_scale));
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    QPen pen = QPen(QBrush(), 1, Qt::DashLine);
-    pen.setColor(Qt::gray);
-    painter.setPen(pen);
-
-    painter.drawEllipse(pixmap.rect());
-    pixmap.setDevicePixelRatio(qApp->devicePixelRatio());
-    return QCursor(pixmap);
+    return brushCursor(static_cast<int>(32*m_scale));
 }
 
 void PaintBrushAdvTool::onMousePress(const QPoint &pos, Qt::MouseButton button)

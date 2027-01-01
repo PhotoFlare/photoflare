@@ -99,7 +99,6 @@ private:
     FilterManager();
     FilterManager(const FilterManager &);
     FilterManager& operator=(const FilterManager &);
-    static FilterManager* m_instance;
     FilterManagerPrivate *d;
 };
 

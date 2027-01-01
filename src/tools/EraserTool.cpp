@@ -47,25 +47,7 @@ QCursor EraserTool::getCursor()
     int width = d->primaryPen.width()*m_scale;
     if(width < 5)
         width = 5;
-    QPixmap pixmap(QSize(width,width));
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    if(d->primaryPen.capStyle() == Qt::SquareCap)
-    {
-        QPen pen = QPen(QBrush(), 1.5, Qt::DashLine);
-        pen.setColor(Qt::gray);
-        painter.setPen(pen);
-        painter.drawRect(pixmap.rect());
-    }
-    else
-    {
-        QPen pen = QPen(QBrush(), 1, Qt::DashLine);
-        pen.setColor(Qt::gray);
-        painter.setPen(pen);
-        painter.drawEllipse(pixmap.rect());
-    }
-    pixmap.setDevicePixelRatio(qApp->devicePixelRatio());
-    return QCursor(pixmap);
+    return brushCursor(width, d->primaryPen.capStyle() == Qt::SquareCap);
 }
 
 int EraserTool::width() const

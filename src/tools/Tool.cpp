@@ -19,6 +19,7 @@
 
 #include "Tool.h"
 #include <QPainter>
+#include <QPixmap>
 
 Tool::Tool(QObject *parent)
     : QObject(parent)
@@ -78,4 +79,29 @@ void Tool::onKeyReleased(QKeyEvent * keyEvent)
 QCursor Tool::getCursor()
 {
     return Qt::ArrowCursor;
+}
+
+QCursor Tool::brushCursor(int logicalDiameter, bool square)
+{
+    const int logical = qMax(1, logicalDiameter);
+    const qreal dpr = qApp->devicePixelRatio();
+    // The pixmap must hold logical*dpr physical pixels and then be tagged
+    // with that dpr, so its logical size -- the size the cursor is shown
+    // at -- equals the requested diameter. The previous per-tool code
+    // created a logical-sized pixmap and then tagged it with the dpr,
+    // which halved the displayed cursor on a Retina (dpr 2) display.
+    const int physical = qMax(1, qRound(logical * dpr));
+    QPixmap pixmap(QSize(physical, physical));
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    QPen pen = QPen(QBrush(), (square ? 1.5 : 1.0) * dpr, Qt::DashLine);
+    pen.setColor(Qt::gray);
+    painter.setPen(pen);
+    if (square)
+        painter.drawRect(QRectF(0, 0, physical, physical));
+    else
+        painter.drawEllipse(QRectF(0, 0, physical, physical));
+    painter.end();
+    pixmap.setDevicePixelRatio(dpr);
+    return QCursor(pixmap);
 }

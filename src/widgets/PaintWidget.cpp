@@ -29,6 +29,7 @@
 #include <QGraphicsProxyWidget>
 #include <QGraphicsEffect>
 #include <QImageReader>
+#include <QFileInfo>
 #include <QTimer>
 
 #include <Magick++.h>
@@ -188,15 +189,14 @@ public:
         float dpr = q->devicePixelRatioF();
         float effectiveScale = scale * dpr;
         float scaledVal = qBound(1.0f, 2.0f / effectiveScale, 20.0f);
-        int cornerSize = 50;
-
-        if(effectiveScale < 0.5)
-        {
-            cornerSize = 100;
-        }
-        else if(effectiveScale > 1) {
-            cornerSize = 20;
-        }
+        // Corner size must match PointerTool's hit-test formula exactly,
+        // which is based on the zoom scale alone (m_scale), not on
+        // scale * devicePixelRatio. Using effectiveScale here made the
+        // drawn squares disagree with the clickable squares on HiDPI
+        // displays (e.g. scale 0.6 / dpr 2: drawn 20, clickable 50).
+        // The dpr still applies to the line width above, which is a
+        // purely visual quantity with no hit-test counterpart.
+        const int cornerSize = (scale > 1.0f) ? 20 : (scale < 0.5f ? 100 : 50);
 
         //Draw the selection hotspots. Uses the bounding box so this works for
         //rect, ellipse and lasso selections alike, matching PointerTool's
@@ -406,7 +406,10 @@ public:
 
     void mousePressEvent(QGraphicsSceneMouseEvent *event)
     {
-        hotspotVisible = false;
+        if (hotspotVisible) {
+            hotspotVisible = false;
+            updateImageCanvas();
+        }
         if (currentTool)
         {
             // Set current image to the tool when we start painting.
@@ -556,8 +559,10 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
     , d(new PaintWidgetPrivate(this))
     , progressIndicator(nullptr)
 {
-    QStringList list = imagePath.split(".");
-    QString fileNameNoExt = list[1];
+    // QFileInfo::suffix() copes with dots in directory names and in the
+    // base name ("/a.b/photo.v2.CR2"); split(".")[1] did not, and read
+    // out of range for a path with no dot at all.
+    const QString fileNameNoExt = QFileInfo(imagePath).suffix();
 
      QString rawExtensions[] = {
          "ARW",
@@ -573,11 +578,14 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
     if(exists)
     {
         QImageReader reader(imagePath);
-        QSize size = reader.size();
-        int w = size.width() -1;
-        int h = size.height() -1;
-        QSize newSize = QSize(w,h);
-        reader.setScaledSize(newSize);
+        // Keep the reader's native size: subtracting 1 from each dimension
+        // shrank every RAW image by a row and a column for no documented
+        // reason. setScaledSize() itself is kept (same decode path as
+        // before), but only with a valid size -- an invalid size (-1x-1)
+        // previously became -2x-2.
+        const QSize size = reader.size();
+        if (size.isValid())
+            reader.setScaledSize(size);
         QImage raw = reader.read();
         d->initialize(raw);
     }
@@ -775,6 +783,12 @@ void PaintWidget::mouseMoveEvent(QMouseEvent *event)
         d->panLastPos = event->pos();
         horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
         verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+        // Keep the ruler indicators tracking during a middle-button pan;
+        // the early return below otherwise froze them until release.
+        if (m_hRuler && m_hRuler->isVisible())
+            m_hRuler->setMousePos(event->pos().x());
+        if (m_vRuler && m_vRuler->isVisible())
+            m_vRuler->setMousePos(event->pos().y());
         event->accept();
         return;
     }
@@ -825,10 +839,24 @@ void PaintWidget::updateRulers()
 
     const int t = RulerWidget::THICKNESS;
     // Position corner square, horizontal ruler, and vertical ruler inside
-    // the QAbstractScrollArea frame (outside the viewport).
-    m_rulerCorner->setGeometry(0, 0, t, t);
-    m_hRuler->setGeometry(t, 0, qMax(0, width() - t), t);
-    m_vRuler->setGeometry(0, t, t, qMax(0, height() - t));
+    // the QAbstractScrollArea frame (outside the viewport). The viewport
+    // itself starts at frameWidth() + viewport-margin, so the rulers must
+    // be offset by frameWidth() too; placing them at (0,0)/(t,0)/(0,t)
+    // shifted every tick and the mouse indicator by the frame width
+    // relative to the canvas. With this geometry, ruler-local coordinates
+    // equal viewport coordinates, which is what setMousePos() is fed.
+    // isHidden() (not isVisible()) so this also works before the widget
+    // is first shown, when isVisible() is false for every child.
+    const int f = frameWidth();
+    const int margin = m_hRuler->isHidden() ? 0 : t;
+    // Ruler lengths equal the viewport size, computed rather than read
+    // from viewport() so they are already correct in the same call that
+    // toggles the rulers (before the scroll-area layout has run).
+    const int vScrollW = verticalScrollBar()->isHidden() ? 0 : verticalScrollBar()->width();
+    const int hScrollH = horizontalScrollBar()->isHidden() ? 0 : horizontalScrollBar()->height();
+    m_rulerCorner->setGeometry(f, f, t, t);
+    m_hRuler->setGeometry(f + margin, f, qMax(0, width() - 2 * f - margin - vScrollW), t);
+    m_vRuler->setGeometry(f, f + margin, t, qMax(0, height() - 2 * f - margin - hScrollH));
 
     // Compute the scene coordinate visible at screen position 0
     QPointF topLeft = mapToScene(QPoint(0, 0));
@@ -890,17 +918,21 @@ QString PaintWidget::exifString() const
 
 void PaintWidget::autoScale()
 {
-    //Scale paint area to fit window
-    float scaleX = (float)this->geometry().width() / (float)image().width();
-    float scaleY = (float)this->geometry().height() / (float)image().height();
+    // Scale paint area to fit the viewport (not geometry(), which also
+    // counts the ruler margins, frame and scroll bars, so the image
+    // overflowed by that much), never enlarging past 100%.
+    if (image().isNull() || viewport()->width() <= 0 || viewport()->height() <= 0)
+        return;
+    float scaleX = (float)viewport()->width() / (float)image().width();
+    float scaleY = (float)viewport()->height() / (float)image().height();
     float scaleFactor = scaleX < scaleY ? scaleX : scaleY;
 
-    if(scaleFactor < 1)
-    {
-        d->scale = scaleFactor;
-        resetTransform();
-        scale(d->scale, d->scale);
-    }
+    // Always apply, even when the fit factor is >= 1: previously a view
+    // zoomed to e.g. 200% (or left at 50%) stayed there when Auto Zoom
+    // was chosen for an image that fits at 100%.
+    d->scale = qMin(scaleFactor, 1.0f);
+    resetTransform();
+    scale(d->scale, d->scale);
 
     emit zoomChanged(d->scale);
 
@@ -912,8 +944,16 @@ void PaintWidget::autoScale()
 
 void PaintWidget::setScale(const QString &rate)
 {
+    bool ok = false;
+    const float percent = (rate.mid(0,rate.lastIndexOf("%"))).toFloat(&ok);
+    // An empty/unparseable rate (e.g. a separator entry in the zoom
+    // combo) used to produce scale 0, a singular transform. Keep the
+    // current zoom instead, and clamp to the same 10%-800% range the
+    // zoom combo and wheel use.
+    if (!ok || percent <= 0.0f)
+        return;
     resetTransform();
-    d->scale = (rate.mid(0,rate.lastIndexOf("%"))).toFloat() / 100.0f;
+    d->scale = qBound(0.1f, percent / 100.0f, 8.0f);
     scale(d->scale, d->scale);
 
     if(d->currentTool)
@@ -950,6 +990,12 @@ void PaintWidget::showProgressIndicator(bool visible)
 
 void PaintWidget::wheelEvent(QWheelEvent *event)
 {
+    // Horizontal-only wheel / trackpad events have angleDelta().y() == 0
+    // and previously still zoomed one step (direction depending on the
+    // zoom-direction preference).
+    if (event->angleDelta().y() == 0)
+        return;
+    event->accept();
     const QPointF p0scene = mapToScene(QPoint(event->position().x(), event->position().y()));
     float scaleFactor = 1.1f;
     bool zoomDirection;
@@ -966,8 +1012,10 @@ void PaintWidget::wheelEvent(QWheelEvent *event)
 
     if(zoomDirection)
     {
-       d->scale = d->scale / scaleFactor;
-       d->scale = (d->scale < 0.1f) ? 0.1f : d->scale;
+       // The 10% floor must not yank an auto-fitted view (which may be
+       // below 10% for a very large image) back up to 10% on zoom-out.
+       const float floorScale = qMin(0.1f, d->scale);
+       d->scale = qMax(d->scale / scaleFactor, floorScale);
     }
     else
     {
@@ -991,6 +1039,14 @@ void PaintWidget::wheelEvent(QWheelEvent *event)
 
 void PaintWidget::onContentChanged()
 {
+    // Same backing store as the current history entry means nothing
+    // actually changed (e.g. setImage() with the image already shown);
+    // don't add a duplicate undo step. This is the same cacheKey()
+    // criterion mouseReleaseEvent() already uses. Redo entries are left
+    // intact, matching that existing no-change path.
+    if (!historyList.isEmpty() && historyIndex >= 0 && historyIndex < historyList.size()
+            && d->image.cacheKey() == historyList.at(historyIndex).cacheKey())
+        return;
 
     for(int i=historyList.size() - 1; i > historyIndex; i--)
     {
@@ -1001,7 +1057,10 @@ void PaintWidget::onContentChanged()
     historyIndex++;
 
     const int historyLimit = qMax(1, SETTINGS->getHistoryLimit().toInt());
-    if(historyIndex > historyLimit)
+    // while, not if: lowering the limit in Preferences can leave the
+    // history far over the new limit, and one removal per edit would
+    // take as many edits to converge.
+    while(historyIndex > historyLimit)
     {
         historyList.removeFirst();
         historyIndex--;
@@ -1010,6 +1069,8 @@ void PaintWidget::onContentChanged()
 
 void PaintWidget::revert()
 {
+    if (historyList.isEmpty())
+        return;
     historyIndex = 0;
     d->setImage(historyList.at(historyIndex));
     updateRulers();
@@ -1079,7 +1140,10 @@ bool PaintWidget::isSelectionVisible()
 
 void PaintWidget::setHotspotVisble(bool visible)
 {
-    d->hotspotVisible = visible;
+    if (d->hotspotVisible != visible) {
+        d->hotspotVisible = visible;
+        d->updateImageCanvas();
+    }
 }
 
 void PaintWidget::clearStrokeSnapshot()

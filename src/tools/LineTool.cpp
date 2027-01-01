@@ -192,19 +192,12 @@ void LineTool::setStyle(int style)
 
 QCursor LineTool::getCursor()
 {
-    int width = d->primaryPen.width();
+    // Was missing * m_scale: the cursor showed the unzoomed pen width
+    // at every zoom level, unlike every other brush tool.
+    int width = d->primaryPen.width() * m_scale;
     if(width < 5)
         width = 5;
-    QPixmap pixmap(QSize(width,width));
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    QPen pen = QPen(QBrush(), 1, Qt::DashLine);
-    pen.setColor(Qt::gray);
-    painter.setPen(pen);
-
-    painter.drawEllipse(pixmap.rect());
-    pixmap.setDevicePixelRatio(qApp->devicePixelRatio());
-    return QCursor(pixmap);
+    return brushCursor(width);
 }
 
 void LineTool::onMouseMove(const QPoint &pos)

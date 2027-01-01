@@ -91,16 +91,7 @@ QCursor BlurTool::getCursor()
     int width = d->radius * m_scale;
     if(width < 5)
         width = 5;
-    QPixmap pixmap(QSize(width,width));
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    QPen pen = QPen(QBrush(), 1, Qt::DashLine);
-    pen.setColor(Qt::gray);
-    painter.setPen(pen);
-
-    painter.drawEllipse(pixmap.rect());
-    pixmap.setDevicePixelRatio(qApp->devicePixelRatio());
-    return QCursor(pixmap);
+    return brushCursor(width);
 }
 
 void BlurTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
