@@ -2949,7 +2949,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     QColor color = ui->colorBoxWidget->primaryColor();
     color.setAlphaF(PAINT_BUCKET->opacity() / 100.0);
     PaintWidget *widget = getCurrentPaintWidget();
-    if (!widget)
+    // A disabled canvas already has a filter or fill running on it.
+    if (!widget || !widget->isEnabled())
         return;
 
     const QImage snapshot = widget->image();
@@ -2965,6 +2966,9 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     worker->setTolerance(PAINT_BUCKET->tolerance());
     worker->moveToThread(thread);
 
+    // Disable canvas editing while the fill is in progress. Re-enable when finished.
+    widget->setEnabled(false);
+    updateBusyState();
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
     connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
         if (!sel.isEmpty()) {
@@ -2978,8 +2982,11 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        if (widget)
+        if (widget) {
             widget->setImage(filled);
+            widget->setEnabled(true);
+        }
+        updateBusyState();
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
@@ -2995,7 +3002,8 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     QColor color = ui->colorBoxWidget->secondaryColor();
     color.setAlphaF(PAINT_BUCKET->opacity() / 100.0);
     PaintWidget *widget = getCurrentPaintWidget();
-    if (!widget)
+    // A disabled canvas already has a filter or fill running on it.
+    if (!widget || !widget->isEnabled())
         return;
 
     const QImage snapshot = widget->image();
@@ -3011,6 +3019,9 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     worker->setTolerance(PAINT_BUCKET->tolerance());
     worker->moveToThread(thread);
 
+    // Disable canvas editing while the fill is in progress. Re-enable when finished.
+    widget->setEnabled(false);
+    updateBusyState();
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
     connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
         if (!sel.isEmpty()) {
@@ -3024,8 +3035,11 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        if (widget)
+        if (widget) {
             widget->setImage(filled);
+            widget->setEnabled(true);
+        }
+        updateBusyState();
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
