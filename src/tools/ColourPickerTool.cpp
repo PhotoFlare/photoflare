@@ -26,7 +26,8 @@ class ColourPickerToolPrivate
 public:
     QPoint lastPos;
     Qt::MouseButton mouseButton;
-    QCursor cursor = QCursor(QPixmap (QString(":/cursors/assets/cursors/color-picker.png")));
+    // Hotspot is the dropper tip in the 24x24 icon.
+    QCursor cursor = QCursor(QPixmap (QString(":/cursors/assets/cursors/color-picker.png")), 5, 19);
 };
 
 ColourPickerTool::ColourPickerTool(QObject *parent)
@@ -40,9 +41,7 @@ ColourPickerTool::~ColourPickerTool()
 
 void ColourPickerTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {
-    // Offset for colour picker icon
-    QPoint newPos(pos.x()-3,pos.y()+2);
-    d->lastPos = newPos;
+    d->lastPos = pos;
 
     switch(button)
     {
