@@ -29,6 +29,7 @@
 #include <QGraphicsProxyWidget>
 #include <QGraphicsEffect>
 #include <QImageReader>
+#include <QFileInfo>
 #include <QTimer>
 
 #include <Magick++.h>
@@ -556,8 +557,7 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
     , d(new PaintWidgetPrivate(this))
     , progressIndicator(nullptr)
 {
-    QStringList list = imagePath.split(".");
-    QString fileNameNoExt = list[1];
+    QString fileNameNoExt = QFileInfo(imagePath).suffix();
 
      QString rawExtensions[] = {
          "ARW",

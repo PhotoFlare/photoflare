@@ -20,6 +20,8 @@
 //#include <QDebug>
 #include <QFileInfo>
 
+#include <exception>
+
 #include "BatchProcessWorker.h"
 #include "PaintWidget.h"
 #include "FilterManager.h"
@@ -39,7 +41,15 @@ void BatchProcessWorker:: process()
     foreach (QString file, m_params->fileList()) {
         if (m_cancelled)
             break;
+        // A corrupt file or a GraphicsMagick exception must not terminate
+        // the whole application; skip that file and keep processing.
+        try {
         QImage image(file);
+        if (image.isNull())
+        {
+            emit batchProgress(++i, m_params->fileList().size());
+            continue;
+        }
         if(m_params->changeImageSize())
         {
             if(!m_params->imageSizeUnits())
@@ -207,8 +217,15 @@ void BatchProcessWorker:: process()
         image = FilterManager::instance()->setContrast(image, m_params->contrast());
         image = FilterManager::instance()->setGamma(image, m_params->gamma());
 
-        QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
-        emit fileProcessFinished(newFile, image);
+        if (!image.isNull())
+        {
+            QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
+            emit fileProcessFinished(newFile, image);
+        }
+        } catch (const std::exception &) {
+            // Skip the file that failed; other files still process.
+        } catch (...) {
+        }
         emit batchProgress(++i, m_params->fileList().size());
     }
 }
