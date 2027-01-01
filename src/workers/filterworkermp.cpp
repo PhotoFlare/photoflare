@@ -50,9 +50,32 @@ void FilterWorkerMP::process()
 
     const int w = currentImage.width();
     const int h = currentImage.height();
-    const int sliceCount = qMax(1, qMin(omp_get_max_threads(), h));
-    // Neighbourhood filters need to see rows beyond their own slice.
-    const int overlap = currentFilter == "oil" ? 8 : 0;
+    // Horizontal slicing is only valid for pointwise filters, where each
+    // output pixel depends solely on the corresponding input pixel.
+    // Neighbourhood filters (blur, sharpen, oil, charcoal, ...) seam at
+    // every slice boundary; global filters (autoLevels, normalize,
+    // equalizeColours, colourthreshold, ...) compute per-slice
+    // statistics; geometry/centre filters (flipVert, rotate, trim,
+    // frames, vignette, swirl, ...) are defined by the full image.
+    // Whitelist the pointwise filters and run everything else as a
+    // single slice (whole image, still on this worker thread). The
+    // noise filters are pointwise; slicing only changes the random
+    // sequence, not the distribution.
+    static const char *const sliceSafeFilters[] = {
+        "gammacorrectminus", "gammacorrectplus",
+        "saturationminus", "saturationplus",
+        "contrastminus", "contrastplus",
+        "brightminus", "brightplus",
+        "negative",
+        "gaussianNoise", "impulseNoise", "laplacianNoise", "poissonNoise",
+    };
+    bool sliceSafe = false;
+    for (const char *name : sliceSafeFilters)
+        if (currentFilter == QLatin1String(name))
+            sliceSafe = true;
+
+    const int sliceCount = sliceSafe ? qMax(1, qMin(omp_get_max_threads(), h)) : 1;
+    const int overlap = 0;
     std::vector<QImage> results(sliceCount);
 
     // Create the singleton before the threads can race to do it.
