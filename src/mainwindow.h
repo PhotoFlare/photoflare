@@ -213,6 +213,7 @@ private slots:
     void batchProcess_fileProcessFinished(QString file, QImage image);
     void batchProcess_batchProgress(int index,int total);
     void on_actionHue_variation_triggered();
+    void on_actionShadows_Highlights_triggered();
     void onHuePreviewChanged(QImage image, bool colorize, QColor color, int degrees);
     void onPreviewTransparent(QColor color, int tolerance);
     void onTransparentFinished();

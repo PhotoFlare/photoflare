@@ -251,6 +251,7 @@ QScrollBar::handle {
     <addaction name="actionMore_shadows"/>
     <addaction name="actionMore_highlights"/>
     <addaction name="actionLevels"/>
+    <addaction name="actionShadows_Highlights"/>
     <addaction name="separator"/>
     <addaction name="actionSwap_RGB_channel"/>
     <addaction name="actionReplace_colour"/>
@@ -1567,6 +1568,11 @@ QDockWidget { border-right: 1px solid palette(mid); }</string>
   <action name="actionLevels">
    <property name="text">
     <string>Levels...</string>
+   </property>
+  </action>
+  <action name="actionShadows_Highlights">
+   <property name="text">
+    <string>Shadows/Highlights...</string>
    </property>
   </action>
   <action name="actionSwap_RGB_channel">

@@ -103,6 +103,7 @@ SOURCES += src/main.cpp \
     src/dialogs/transparentdialog.cpp \
     src/dialogs/imagepropertiesdialog.cpp \
     src/dialogs/huedialog.cpp \
+    src/dialogs/shadowshighlightsdialog.cpp \
     src/dialogs/outerframedialog.cpp \
     src/dialogs/compressiondialog.cpp \
     src/dialogs/plugindialog.cpp \
@@ -164,6 +165,7 @@ HEADERS += src/mainwindow.h \
     src/dialogs/transparentdialog.h \
     src/dialogs/imagepropertiesdialog.h \
     src/dialogs/huedialog.h \
+    src/dialogs/shadowshighlightsdialog.h \
     src/dialogs/outerframedialog.h \
     src/dialogs/compressiondialog.h \
     src/dialogs/plugindialog.h \

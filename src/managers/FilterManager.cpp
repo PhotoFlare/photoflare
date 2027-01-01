@@ -736,6 +736,170 @@ QImage FilterManager::autoLevels(const QImage &image)
     return modifiedImage;
 }
 
+namespace {
+
+// Separable box blur of one plane, edge-clamped, using a sliding
+// window so the cost is O(width * height) regardless of radius.
+// radius <= 0 leaves the plane unchanged.
+void boxBlurPlane(QVector<double> &plane, int width, int height, int radius)
+{
+    if (radius <= 0 || width <= 0 || height <= 0)
+        return;
+    const double window = 2.0 * radius + 1.0;
+    QVector<double> tmp(plane.size());
+
+    // Horizontal pass.
+    for (int y = 0; y < height; ++y) {
+        const int row = y * width;
+        double sum = 0.0;
+        for (int i = -radius; i <= radius; ++i)
+            sum += plane[row + qBound(0, i, width - 1)];
+        for (int x = 0; x < width; ++x) {
+            tmp[row + x] = sum / window;
+            sum -= plane[row + qBound(0, x - radius, width - 1)];
+            sum += plane[row + qBound(0, x + radius + 1, width - 1)];
+        }
+    }
+    // Vertical pass.
+    for (int x = 0; x < width; ++x) {
+        double sum = 0.0;
+        for (int i = -radius; i <= radius; ++i)
+            sum += tmp[qBound(0, i, height - 1) * width + x];
+        for (int y = 0; y < height; ++y) {
+            plane[y * width + x] = sum / window;
+            sum -= tmp[qBound(0, y - radius, height - 1) * width + x];
+            sum += tmp[qBound(0, y + radius + 1, height - 1) * width + x];
+        }
+    }
+}
+
+} // namespace
+
+QImage FilterManager::applyShadowsHighlights(const QImage &image, int shadows,
+                                             int highlights, int radius)
+{
+    shadows = qBound(0, shadows, 100);
+    highlights = qBound(0, highlights, 100);
+    radius = qBound(0, radius, 100);
+    if (image.isNull() || (shadows == 0 && highlights == 0))
+        return image; // Identity: exact no-op, no format round-trip.
+
+    const double shadowAmount = shadows / 100.0;
+    const double highlightAmount = highlights / 100.0;
+    // Maximum luminance shift at full amount. 0.30 keeps the
+    // uniform-image tone curve monotonic: with the masks below the
+    // curve is L + k * s * (1 - L)^3 - k * h * L^3, whose derivative
+    // stays >= 1 - 3k = 0.1 for s, h <= 1.
+    const double kStrength = 0.30;
+
+    const bool hasAlpha = image.hasAlphaChannel();
+    QImage result = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const int width = result.width();
+    const int height = result.height();
+
+    // First pass: straight (unpremultiplied) colours and tonal masks
+    // from Rec. 709 luminance L in 0..1:
+    //   shadow mask    = (1 - L)^2   (1 in black, 0 in white)
+    //   highlight mask = L^2         (0 in black, 1 in white)
+    // Masks are stored alpha-weighted so fully transparent pixels
+    // (whose colour is undefined) do not leak into the blur; dividing
+    // by the blurred weight below renormalises them.
+    struct StraightPixel { int r, g, b, a; double luminance; };
+    QVector<StraightPixel> pixels(width * height);
+    QVector<double> shadowMask(width * height);
+    QVector<double> highlightMask(width * height);
+    QVector<double> weight(width * height);
+
+    for (int y = 0; y < height; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(result.constScanLine(y));
+        for (int x = 0; x < width; ++x) {
+            const int index = y * width + x;
+            const QRgb pixel = line[x];
+            const int a = qAlpha(pixel);
+            if (a == 0) {
+                pixels[index] = {0, 0, 0, 0, 0.0};
+                shadowMask[index] = 0.0;
+                highlightMask[index] = 0.0;
+                weight[index] = 0.0;
+                continue;
+            }
+            int r = qRed(pixel);
+            int g = qGreen(pixel);
+            int b = qBlue(pixel);
+            if (a != 255) {
+                r = qMin(255, (r * 255 + a / 2) / a);
+                g = qMin(255, (g * 255 + a / 2) / a);
+                b = qMin(255, (b * 255 + a / 2) / a);
+            }
+            const double luminance =
+                (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+            const double w = a / 255.0;
+            const double shadow = 1.0 - luminance;
+            pixels[index] = {r, g, b, a, luminance};
+            shadowMask[index] = shadow * shadow * w;
+            highlightMask[index] = luminance * luminance * w;
+            weight[index] = w;
+        }
+    }
+
+    // Blur the masks so the adjustment varies smoothly across tonal
+    // edges instead of switching per pixel. A larger radius softens
+    // the transition further but can show a mild halo next to strong
+    // edges (the usual Shadows/Highlights trade-off).
+    boxBlurPlane(shadowMask, width, height, radius);
+    boxBlurPlane(highlightMask, width, height, radius);
+    boxBlurPlane(weight, width, height, radius);
+
+    // Second pass: target luminance
+    //   L' = clamp(L + k * s * shadowMask * (1 - L)
+    //                - k * h * highlightMask * L, 0, 1)
+    // applied as one scale factor (L' / L) to all three channels, so
+    // channel ratios -- and therefore hue -- are preserved. The factor
+    // is capped so the strongest channel cannot clip past 255, which
+    // would shift hue for saturated colours. Pure black (L == 0) has
+    // no detail to lift and stays black.
+    for (int y = 0; y < height; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < width; ++x) {
+            const int index = y * width + x;
+            const StraightPixel &p = pixels[index];
+            if (p.a == 0) {
+                line[x] = qRgba(0, 0, 0, 0);
+                continue;
+            }
+            const double denom = weight[index];
+            const double shadowM = denom > 1e-9 ? shadowMask[index] / denom : 0.0;
+            const double highlightM = denom > 1e-9 ? highlightMask[index] / denom : 0.0;
+            const double delta = kStrength * shadowAmount * shadowM * (1.0 - p.luminance)
+                               - kStrength * highlightAmount * highlightM * p.luminance;
+            const double target = qBound(0.0, p.luminance + delta, 1.0);
+
+            int r = p.r;
+            int g = p.g;
+            int b = p.b;
+            if (p.luminance > 1e-9) {
+                double factor = target / p.luminance;
+                const int strongest = qMax(r, qMax(g, b));
+                if (factor > 1.0 && strongest > 0)
+                    factor = qMin(factor, 255.0 / strongest);
+                r = qBound(0, qRound(r * factor), 255);
+                g = qBound(0, qRound(g * factor), 255);
+                b = qBound(0, qRound(b * factor), 255);
+            }
+            if (p.a != 255) {
+                r = (r * p.a + 127) / 255;
+                g = (g * p.a + 127) / 255;
+                b = (b * p.a + 127) / 255;
+            }
+            line[x] = qRgba(r, g, b, p.a);
+        }
+    }
+
+    if (!hasAlpha)
+        result = result.convertToFormat(QImage::Format_RGB32);
+    return result;
+}
+
 QImage FilterManager::autoContrast(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
