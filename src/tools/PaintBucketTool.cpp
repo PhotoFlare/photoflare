@@ -21,8 +21,40 @@
 #include "../mainwindow.h"
 #include "../widgets/PaintWidget.h"
 
+class PaintBucketToolPrivate
+{
+public:
+    int tolerance = 0;
+    int opacity = 100;
+};
+
 PaintBucketTool::PaintBucketTool(QObject *parent)
-    : Tool(parent){}
+    : Tool(parent), d(new PaintBucketToolPrivate){}
+
+PaintBucketTool::~PaintBucketTool()
+{
+    delete d;
+}
+
+void PaintBucketTool::setTolerance(int tolerance)
+{
+    d->tolerance = tolerance;
+}
+
+int PaintBucketTool::tolerance() const
+{
+    return d->tolerance;
+}
+
+void PaintBucketTool::setOpacity(int opacity)
+{
+    d->opacity = opacity;
+}
+
+int PaintBucketTool::opacity() const
+{
+    return d->opacity;
+}
 
 void PaintBucketTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {

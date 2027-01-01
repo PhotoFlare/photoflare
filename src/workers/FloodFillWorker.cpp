@@ -40,8 +40,13 @@ void FloodFillWorker::setColor(const QColor &color)
     m_color = color;
 }
 
+void FloodFillWorker::setTolerance(int tolerance)
+{
+    m_tolerance = tolerance;
+}
+
 void FloodFillWorker::process()
 {
-    QImage result = FilterManager::instance()->floodFill(m_image, m_pos, m_color);
+    QImage result = FilterManager::instance()->floodFill(m_image, m_pos, m_color, m_tolerance);
     emit finished(result);
 }

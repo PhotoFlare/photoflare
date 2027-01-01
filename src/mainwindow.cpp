@@ -66,6 +66,7 @@
 #include "./toolSettings/SprayCanSettingsWidget.h"
 #include "./toolSettings/LineSettingsWidget.h"
 #include "./toolSettings/MagicWandSettingsWidget.h"
+#include "./toolSettings/PaintBucketSettingsWidget.h"
 #include "./toolSettings/StampSettingsWidget.h"
 #include "./toolSettings/BlurSettingsWidget.h"
 #include "./toolSettings/erasersettingswidget.h"
@@ -384,6 +385,10 @@ void MainWindow::addSettingsWidgets()
     m_magicWandSettingsWidget = new MagicWandSettingsWidget(ui->dockWidgetContents);
     layout->addWidget(m_magicWandSettingsWidget);
     connect(m_magicWandSettingsWidget, &MagicWandSettingsWidget::settingsChanged, this, &MainWindow::onMagicWandSettingsChanged);
+
+    m_paintBucketSettingsWidget = new PaintBucketSettingsWidget(ui->dockWidgetContents);
+    layout->addWidget(m_paintBucketSettingsWidget);
+    connect(m_paintBucketSettingsWidget, &PaintBucketSettingsWidget::settingsChanged, this, &MainWindow::onPaintBucketSettingsChanged);
 
     m_stampSettingsWidget = new StampSettingsWidget(ui->dockWidgetContents);
     layout->addWidget(m_stampSettingsWidget);
@@ -2661,6 +2666,7 @@ void MainWindow::clearToolpalette()
     m_scSettingsWidget->setVisible(false);
     m_lineSettingsWidget->setVisible(false);
     m_magicWandSettingsWidget->setVisible(false);
+    m_paintBucketSettingsWidget->setVisible(false);
     m_stampSettingsWidget->setVisible(false);
     m_blurSettingsWidget->setVisible(false);
     m_eraserSettingsWidget->setVisible(false);
@@ -2919,6 +2925,8 @@ void MainWindow::on_toolButtonPaintBucket_clicked()
     clearToolpalette();
     m_toolSelected = "paintBucket";
     ui->toolButtonPaintBucket->setChecked(true);
+    m_paintBucketSettingsWidget->setVisible(true);
+    onPaintBucketSettingsChanged();
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
         widget->setPaintTool(PAINT_BUCKET);
@@ -2938,7 +2946,8 @@ static bool isOutsideSelection(const QPolygon &sel, const QPoint &pos)
 
 void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
 {
-    const QColor color = ui->colorBoxWidget->primaryColor();
+    QColor color = ui->colorBoxWidget->primaryColor();
+    color.setAlphaF(PAINT_BUCKET->opacity() / 100.0);
     PaintWidget *widget = getCurrentPaintWidget();
     if (!widget)
         return;
@@ -2953,6 +2962,7 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     worker->setImage(snapshot);
     worker->setPos(pos);
     worker->setColor(color);
+    worker->setTolerance(PAINT_BUCKET->tolerance());
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
@@ -2982,7 +2992,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
 
 void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
 {
-    const QColor color = ui->colorBoxWidget->secondaryColor();
+    QColor color = ui->colorBoxWidget->secondaryColor();
+    color.setAlphaF(PAINT_BUCKET->opacity() / 100.0);
     PaintWidget *widget = getCurrentPaintWidget();
     if (!widget)
         return;
@@ -2997,6 +3008,7 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     worker->setImage(snapshot);
     worker->setPos(pos);
     worker->setColor(color);
+    worker->setTolerance(PAINT_BUCKET->tolerance());
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
@@ -3173,6 +3185,12 @@ void MainWindow::onMagicWandSettingsChanged()
 {
     MAGIC_WAND->setTolerance(m_magicWandSettingsWidget->tolerance());
     MAGIC_WAND->setColor(m_magicWandSettingsWidget->color());
+}
+
+void MainWindow::onPaintBucketSettingsChanged()
+{
+    PAINT_BUCKET->setTolerance(m_paintBucketSettingsWidget->tolerance());
+    PAINT_BUCKET->setOpacity(m_paintBucketSettingsWidget->opacity());
 }
 
 void MainWindow::onStampSettingsChanged()
@@ -3359,6 +3377,7 @@ void MainWindow::setWindowSize()
     m_scSettingsWidget->loadSettings();
     m_lineSettingsWidget->loadSettings();
     m_magicWandSettingsWidget->loadSettings();
+    m_paintBucketSettingsWidget->loadSettings();
     m_stampSettingsWidget->loadSettings();
     m_blurSettingsWidget->loadSettings();
     m_eraserSettingsWidget->loadSettings();
@@ -3370,6 +3389,7 @@ void MainWindow::setWindowSize()
     onSprayCanSettingsChanged();
     onLineSettingsChanged();
     onMagicWandSettingsChanged();
+    onPaintBucketSettingsChanged();
     onStampSettingsChanged();
     onBlurSettingsChanged();
     onEraserSettingsChanged();
@@ -3493,6 +3513,7 @@ void MainWindow::saveGeometryState()
     m_scSettingsWidget->saveSettings();
     m_lineSettingsWidget->saveSettings();
     m_magicWandSettingsWidget->saveSettings();
+    m_paintBucketSettingsWidget->saveSettings();
     m_stampSettingsWidget->saveSettings();
     m_blurSettingsWidget->saveSettings();
     m_eraserSettingsWidget->saveSettings();

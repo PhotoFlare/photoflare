@@ -42,6 +42,7 @@ class PaintBrushAdvSettingsWidget;
 class SprayCanSettingsWidget;
 class LineSettingsWidget;
 class MagicWandSettingsWidget;
+class PaintBucketSettingsWidget;
 class StampSettingsWidget;
 class BlurSettingsWidget;
 class EraserSettingsWidget;
@@ -131,6 +132,7 @@ private slots:
     void onSprayCanSettingsChanged();
     void onLineSettingsChanged();
     void onMagicWandSettingsChanged();
+    void onPaintBucketSettingsChanged();
     void onStampSettingsChanged();
     void onBlurSettingsChanged();
     void onEraserSettingsChanged();
@@ -307,6 +309,7 @@ private:
     SprayCanSettingsWidget *m_scSettingsWidget;
     LineSettingsWidget *m_lineSettingsWidget;
     MagicWandSettingsWidget *m_magicWandSettingsWidget;
+    PaintBucketSettingsWidget *m_paintBucketSettingsWidget;
     StampSettingsWidget *m_stampSettingsWidget;
     BlurSettingsWidget *m_blurSettingsWidget;
     EraserSettingsWidget *m_eraserSettingsWidget;
