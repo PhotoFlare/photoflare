@@ -26,14 +26,15 @@ PaintBucketTool::PaintBucketTool(QObject *parent)
 
 void PaintBucketTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {
-    QPoint newPos(pos.x()-1,pos.y()+1);
+    if (m_paintDevice && !QRect(0, 0, m_paintDevice->width(), m_paintDevice->height()).contains(pos))
+        return;
     switch(button)
     {
         case Qt::LeftButton:
-            emit floodFillPrimaryColor(newPos);
+            emit floodFillPrimaryColor(pos);
             break;
         case Qt::RightButton:
-            emit floodFillSecondaryColor(newPos);
+            emit floodFillSecondaryColor(pos);
             break;
         default:
             break;

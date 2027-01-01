@@ -20,9 +20,11 @@
 #include "filterworker.h"
 #include "FilterManager.h"
 
+#include <QCoreApplication>
 #include <QDebug>
+#include <QThread>
 
-FilterWorker::FilterWorker(QObject *parent) : QObject(parent)
+FilterWorker::FilterWorker(QObject *parent) : QObject(parent), m_parent(nullptr), currentDouble(0)
 {
 }
 
@@ -43,6 +45,21 @@ void FilterWorker::setDoubleVal(double v)
 
 void FilterWorker::process()
 {
+    // MainWindow creates the thread and worker with no QObject parent
+    // (setParent(MainWindow*) only stores a pointer, it does not parent
+    // to the QObject tree) and never deletes them, so arrange cleanup
+    // here: quit the worker thread when done, then delete both.
+    QThread *workerThread = thread();
+    if (workerThread && QCoreApplication::instance() &&
+        workerThread != QCoreApplication::instance()->thread()) {
+        connect(this, &FilterWorker::filterProcessFinished,
+                workerThread, &QThread::quit);
+        connect(workerThread, &QThread::finished,
+                this, &QObject::deleteLater);
+        connect(workerThread, &QThread::finished,
+                workerThread, &QObject::deleteLater);
+    }
+
     QImage newImage;
 
     try {
@@ -65,11 +82,11 @@ void FilterWorker::process()
     }
     else if(currentFilter == "contrastminus")
     {
-        newImage = FilterManager::instance()->setContrast(currentImage, 0.5);
+        newImage = FilterManager::instance()->setContrast(currentImage, -10);
     }
     else if(currentFilter == "contrastplus")
     {
-        newImage = FilterManager::instance()->setContrast(currentImage, 1.0);
+        newImage = FilterManager::instance()->setContrast(currentImage, 10);
     }
     else if(currentFilter == "brightminus")
     {
@@ -263,6 +280,11 @@ void FilterWorker::process()
     {
         newImage = FilterManager::instance()->colourthreshold(currentImage);
     }
+    else
+    {
+        qWarning() << "Unknown filter" << currentFilter << "- image left unmodified.";
+        newImage = currentImage;
+    }
 
     } catch (const std::exception &e) {
         qWarning() << "Filter" << currentFilter << "failed, image left unmodified:" << e.what();
@@ -273,6 +295,9 @@ void FilterWorker::process()
         newImage = currentImage;
         emit filterError(tr("Filter '%1' failed with an unknown error.").arg(currentFilter));
     }
+
+    if (newImage.isNull())
+        newImage = currentImage;
 
     emit filterProcessFinished(newImage);
 }

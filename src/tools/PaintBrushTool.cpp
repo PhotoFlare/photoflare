@@ -244,11 +244,20 @@ void PaintBrushTool::onMouseRelease(const QPoint &pos)
 {
     Q_UNUSED(pos);
     d->mouseButton = Qt::NoButton;
-    d->hasLastPos = false;
+    // Keep lastPos/hasLastPos as the anchor for a following Shift+click
+    // straight line; clearing them here made that path unreachable.
     // Release soft-brush buffers so they don't hold onto large image data
     // between strokes.
     d->strokeLayer = QImage();
     d->baseSnapshot = QImage();
+}
+
+void PaintBrushTool::onDeactivated()
+{
+    // The Shift+click anchor belongs to the canvas/tool session it was
+    // painted in; do not carry it across a tool switch.
+    d->hasLastPos = false;
+    d->mouseButton = Qt::NoButton;
 }
 
 void PaintBrushTool::onMouseMove(const QPoint &pos)

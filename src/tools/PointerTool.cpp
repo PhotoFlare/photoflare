@@ -68,6 +68,8 @@ public:
     QPolygon lassoStartPolygon;      // copy at drag start for MOVE mode
     QRect    resizeStartRect;        // selection bounds at the start of a corner-drag resize
     QPolygon resizeStartLasso;       // lasso polygon at the start of a corner-drag resize
+    QPoint   resizeGrabOffset;       // dragged edge minus cursor at grab time (no jump/overshoot)
+    QRect    resizeCurrentRect;      // normalised selection bounds during a corner-drag resize
     // Paste overlay transform state
     int    overlayRotation = 0;      // degrees
     double overlayScale    = 1.0;
@@ -84,21 +86,52 @@ public:
     QCursor currentCursor = Qt::ArrowCursor;
 };
 
+static void clearCornerRects(PointerToolPrivate *d)
+{
+    d->topLeftCorner     = QRect();
+    d->topRightCorner    = QRect();
+    d->bottomRightCorner = QRect();
+    d->bottomLeftCorner  = QRect();
+    d->topEdge           = QRect();
+    d->rightEdge         = QRect();
+    d->bottomEdge        = QRect();
+    d->leftEdge          = QRect();
+}
+
 static QPolygon makeEllipsePolygon(const QPoint &topLeft, const QPoint &bottomRight, int steps = 64)
 {
     QRect bounds = QRect(topLeft, bottomRight).normalized();
     QPolygon poly;
     poly.reserve(steps);
-    double cx = bounds.center().x();
-    double cy = bounds.center().y();
-    double rx = bounds.width()  / 2.0;
-    double ry = bounds.height() / 2.0;
+    // Exact centre/radius: bounds.center() truncates to int and
+    // width()/2.0 adds half a pixel (width is right-left+1), which
+    // shifted the ellipse by up to a pixel on one side.
+    const double cx = (bounds.left() + bounds.right())  / 2.0;
+    const double cy = (bounds.top()  + bounds.bottom()) / 2.0;
+    const double rx = (bounds.right()  - bounds.left()) / 2.0;
+    const double ry = (bounds.bottom() - bounds.top())  / 2.0;
     for (int i = 0; i < steps; ++i) {
         double angle = 2.0 * M_PI * i / steps;
         poly << QPoint(qRound(cx + rx * qCos(angle)),
                        qRound(cy + ry * qSin(angle)));
     }
     return poly;
+}
+
+// Corner hotspot size in canvas pixels for a constant on-screen size:
+// target screen pixels divided by the zoom scale. The old three buckets
+// (20/50/100 canvas px) made hotspots huge on screen at high zoom
+// (20 canvas px at 8x = 160 screen px) and tiny at low zoom (100 canvas
+// px at 0.125x = 12.5 screen px). 48 screen px preserves the previous
+// nominal size at 100% zoom (was 50). computeCornerRects() additionally
+// clamps this to at most half the selection so opposite corners never
+// overlap. NOTE: PaintWidget still draws the hotspots with the old
+// bucket sizes; it should adopt this same formula.
+static int selectionCornerSize(float scale)
+{
+    if (!(scale > 0.0f))
+        scale = 1.0f;
+    return qMax(1, qRound(48.0f / qBound(0.01f, scale, 100.0f)));
 }
 
 // Fills in the four corner hotspot squares (cornerSize x cornerSize) plus
@@ -111,6 +144,11 @@ static void computeCornerRects(const QPoint &topLeft, const QPoint &bottomRight,
                                 QRect &tl, QRect &tr, QRect &br, QRect &bl,
                                 QRect &top, QRect &right, QRect &bottom, QRect &left)
 {
+    // Never let opposite corner hotspots overlap (or swallow the whole
+    // selection, leaving no MOVE area) on small selections.
+    const int selWidth  = bottomRight.x() - topLeft.x() + 1;
+    const int selHeight = bottomRight.y() - topLeft.y() + 1;
+    cornerSize = qBound(1, cornerSize, qMax(1, qMin(selWidth, selHeight) / 2));
     tl = QRect(topLeft.x(),                  topLeft.y(),                  cornerSize, cornerSize);
     tr = QRect(bottomRight.x() - cornerSize, topLeft.y(),                  cornerSize, cornerSize);
     br = QRect(bottomRight.x() - cornerSize, bottomRight.y() - cornerSize, cornerSize, cornerSize);
@@ -119,16 +157,16 @@ static void computeCornerRects(const QPoint &topLeft, const QPoint &bottomRight,
     // Hit-test strips along each edge, excluding the corner zones, centred
     // on the border line so the visible selection outline itself is the
     // resize handle — no separate midpoint square is drawn.
-    const int edgeThickness = qMax(4, cornerSize / 2);
+    const int edgeThickness = qMax(1, cornerSize / 2); // min 1: 4 canvas px is huge on screen at high zoom
     const int innerLeft   = topLeft.x() + cornerSize;
     const int innerRight  = bottomRight.x() - cornerSize;
     const int innerTop    = topLeft.y() + cornerSize;
     const int innerBottom = bottomRight.y() - cornerSize;
 
-    top    = QRect(innerLeft, topLeft.y() - edgeThickness / 2,     innerRight - innerLeft, edgeThickness);
-    bottom = QRect(innerLeft, bottomRight.y() - edgeThickness / 2, innerRight - innerLeft, edgeThickness);
-    left   = QRect(topLeft.x() - edgeThickness / 2,     innerTop, edgeThickness, innerBottom - innerTop);
-    right  = QRect(bottomRight.x() - edgeThickness / 2, innerTop, edgeThickness, innerBottom - innerTop);
+    top    = QRect(innerLeft, topLeft.y() - edgeThickness / 2,     qMax(0, innerRight - innerLeft), edgeThickness);
+    bottom = QRect(innerLeft, bottomRight.y() - edgeThickness / 2, qMax(0, innerRight - innerLeft), edgeThickness);
+    left   = QRect(topLeft.x() - edgeThickness / 2,     innerTop, edgeThickness, qMax(0, innerBottom - innerTop));
+    right  = QRect(bottomRight.x() - edgeThickness / 2, innerTop, edgeThickness, qMax(0, innerBottom - innerTop));
 }
 
 // Maps every point of poly from the fromRect coordinate space into the
@@ -248,7 +286,9 @@ static QImage buildOverlaySurface(const QImage &src, const QPoint &imagePos,
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     QTransform t = overlayTransform(imagePos, src, rotation, scale);
     p.setTransform(t);
-    p.drawImage(-src.width() / 2, -src.height() / 2, src);
+    // QPointF with /2.0: integer division shifted odd-sized images by
+    // half a pixel against the border/handles (which use exact halves).
+    p.drawImage(QPointF(-src.width() / 2.0, -src.height() / 2.0), src);
     p.restore();
 
     // Draw dashed border
@@ -337,6 +377,7 @@ void PointerTool::onCrop()
     }
     d->secondPos = d->firstPos;
     d->lassoPolygon.clear();
+    clearCornerRects(d);
     emit selectionChanged(QPolygon());
     emit crop(rect, maskPoly);
 }
@@ -358,6 +399,7 @@ void PointerTool::onStrokeRect()
     const int strokeWidth = d->strokeWidth;
     d->secondPos = d->firstPos;
     d->lassoPolygon.clear();
+    clearCornerRects(d);
     emit selectionChanged(QPolygon());
     emit strokeRect(rect, strokeColor, strokeWidth, maskPoly);
 }
@@ -378,6 +420,7 @@ void PointerTool::onFillRect()
     const QColor fillColor = d->fillColor;
     d->secondPos = d->firstPos;
     d->lassoPolygon.clear();
+    clearCornerRects(d);
     emit selectionChanged(QPolygon());
     emit fillRect(rect, fillColor, maskPoly);
 }
@@ -389,19 +432,12 @@ void PointerTool::setFillColor(const QColor &color)
 
 void PointerTool::restoreSelection(const QPolygon &poly)
 {
-    const int cornerSize = (m_scale > 1.0f) ? 20 : (m_scale < 0.5f ? 100 : 50);
+    const int cornerSize = selectionCornerSize(m_scale);
     d->lassoPolygon.clear();
     if (poly.isEmpty()) {
-        d->firstPos          = QPoint();
-        d->secondPos         = QPoint();
-        d->topLeftCorner     = QRect();
-        d->topRightCorner    = QRect();
-        d->bottomRightCorner = QRect();
-        d->bottomLeftCorner  = QRect();
-        d->topEdge           = QRect();
-        d->rightEdge         = QRect();
-        d->bottomEdge        = QRect();
-        d->leftEdge          = QRect();
+        d->firstPos  = QPoint();
+        d->secondPos = QPoint();
+        clearCornerRects(d);
     } else {
         // Bounding box drives the corner-drag hotspots for every shape —
         // rect, ellipse and lasso selections can all be resized this way.
@@ -414,7 +450,10 @@ void PointerTool::restoreSelection(const QPolygon &poly)
         if (d->selectionShape == PointerTool::LASSO && poly.size() >= 3)
             d->lassoPolygon = poly;
     }
-    d->selectionMode = SELECT;
+    // Restoring a selection (e.g. clicking the pointer tool button)
+    // must not cancel an active paste overlay.
+    if (d->selectionMode != HAND)
+        d->selectionMode = SELECT;
 }
 
 void PointerTool::onSave()
@@ -475,7 +514,14 @@ void PointerTool::setOverlayImage(const QImage& image)
     d->overlayRotation = 0;
     d->overlayScale    = 1.0;
     d->activeHandle    = OV_NONE;
-    // Hide any existing selection marquee while the paste overlay is active.
+    // Hide any existing selection marquee while the paste overlay is
+    // active, and drop its hotzones/state so a click on the overlay
+    // cannot be hijacked into a selection resize/move (onMousePress
+    // also skips the hotzones entirely in HAND mode).
+    clearCornerRects(d);
+    d->firstPos  = QPoint();
+    d->secondPos = QPoint();
+    d->lassoPolygon.clear();
     emit selectionChanged(QPolygon());
     updateCursor(Qt::DragCopyCursor);
     const QImage *paintImage = dynamic_cast<QImage*>(m_paintDevice);
@@ -501,10 +547,13 @@ void PointerTool::onDeactivated()
         painter.translate(c.x(), c.y());
         if (d->overlayRotation != 0) painter.rotate(d->overlayRotation);
         if (d->overlayScale != 1.0)  painter.scale(d->overlayScale, d->overlayScale);
-        painter.drawImage(-d->image.width() / 2, -d->image.height() / 2, d->image);
+        painter.drawImage(QPointF(-d->image.width() / 2.0, -d->image.height() / 2.0), d->image);
         painter.end();
         d->image = QImage();
         d->selectionMode = SELECT;
+        d->firstPos  = QPoint();
+        d->secondPos = QPoint();
+        clearCornerRects(d);
         emit painted(m_paintDevice);
     }
 }
@@ -514,79 +563,111 @@ void PointerTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
     switch(button) {
         case Qt::LeftButton:
         {
-            // Rebuild corner hit-test rects from the current selection bounds
-            // before firstPos/secondPos are overwritten. This keeps them in
-            // sync regardless of how the selection was last set.
+            // While a paste overlay is active (HAND), selection hotzones
+            // must not hijack the click; the overlay hit-test below is
+            // the only handler. (setOverlayImage() clears the corner
+            // rects too, but a selection restored afterwards must not
+            // re-arm them.)
+            const bool overlayActive = (d->selectionMode == HAND);
+            QRect selectionRect;
+            if (!overlayActive)
             {
-                const int cornerSize = (m_scale > 1.0f) ? 20 : (m_scale < 0.5f ? 100 : 50);
-                const QRect normSel = QRect(d->firstPos, d->secondPos).normalized();
-                if (!normSel.isNull()) {
-                    computeCornerRects(normSel.topLeft(), normSel.bottomRight(), cornerSize,
+                // Rebuild corner hit-test rects from the current selection
+                // bounds before firstPos/secondPos are overwritten. This
+                // keeps them in sync regardless of how the selection was
+                // last set. No selection (firstPos == secondPos) clears
+                // any stale hotzones instead of rebuilding a 1px one.
+                selectionRect = QRect(d->firstPos, d->secondPos).normalized();
+                if (d->firstPos != d->secondPos) {
+                    computeCornerRects(selectionRect.topLeft(), selectionRect.bottomRight(),
+                                        selectionCornerSize(m_scale),
                                         d->topLeftCorner, d->topRightCorner, d->bottomRightCorner, d->bottomLeftCorner,
                                         d->topEdge, d->rightEdge, d->bottomEdge, d->leftEdge);
+                } else {
+                    clearCornerRects(d);
                 }
+                d->firstPos = pos;
+                d->secondPos = pos;
             }
-            const QRect selectionRect = QRect(d->firstPos, d->secondPos).normalized();
-            d->firstPos = pos;
-            d->secondPos = pos;
 
             // Corner and edge handles resize the selection's bounding box
             // regardless of shape — rect, ellipse and lasso selections are
             // all rebuilt from their original geometry mapped into the new
             // bounds.
-            if(d->topLeftCorner.contains(pos))
+            if (!overlayActive)
             {
-                d->corner = TOP_LEFT;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeFDiagCursor);
-            }
-            else if(d->topRightCorner.contains(pos))
-            {
-                d->corner = TOP_RIGHT;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeBDiagCursor);
-            }
-            else if(d->bottomLeftCorner.contains(pos))
-            {
-                d->corner = BOTTOM_LEFT;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeBDiagCursor);
-            }
-            else if(d->bottomRightCorner.contains(pos))
-            {
-                d->corner = BOTTOM_RIGHT;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeFDiagCursor);
-            }
-            else if(d->topEdge.contains(pos))
-            {
-                d->corner = TOP_EDGE;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeVerCursor);
-            }
-            else if(d->bottomEdge.contains(pos))
-            {
-                d->corner = BOTTOM_EDGE;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeVerCursor);
-            }
-            else if(d->leftEdge.contains(pos))
-            {
-                d->corner = LEFT_EDGE;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeHorCursor);
-            }
-            else if(d->rightEdge.contains(pos))
-            {
-                d->corner = RIGHT_EDGE;
-                d->selectionMode = RESIZE;
-                updateCursor(Qt::SizeHorCursor);
-            }
+                if(d->topLeftCorner.contains(pos))
+                {
+                    d->corner = TOP_LEFT;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeFDiagCursor);
+                }
+                else if(d->topRightCorner.contains(pos))
+                {
+                    d->corner = TOP_RIGHT;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeBDiagCursor);
+                }
+                else if(d->bottomLeftCorner.contains(pos))
+                {
+                    d->corner = BOTTOM_LEFT;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeBDiagCursor);
+                }
+                else if(d->bottomRightCorner.contains(pos))
+                {
+                    d->corner = BOTTOM_RIGHT;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeFDiagCursor);
+                }
+                else if(d->topEdge.contains(pos))
+                {
+                    d->corner = TOP_EDGE;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeVerCursor);
+                }
+                else if(d->bottomEdge.contains(pos))
+                {
+                    d->corner = BOTTOM_EDGE;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeVerCursor);
+                }
+                else if(d->leftEdge.contains(pos))
+                {
+                    d->corner = LEFT_EDGE;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeHorCursor);
+                }
+                else if(d->rightEdge.contains(pos))
+                {
+                    d->corner = RIGHT_EDGE;
+                    d->selectionMode = RESIZE;
+                    updateCursor(Qt::SizeHorCursor);
+                }
 
-            if (d->selectionMode == RESIZE)
-            {
-                d->resizeStartRect  = selectionRect;
-                d->resizeStartLasso = d->lassoPolygon;
+                if (d->selectionMode == RESIZE)
+                {
+                    d->resizeStartRect   = selectionRect;
+                    d->resizeStartLasso  = d->lassoPolygon;
+                    d->resizeCurrentRect = selectionRect;
+                    // Record where inside the hotspot the grab happened:
+                    // during the drag the edge is cursor + this offset,
+                    // so the selection neither jumps on grab nor
+                    // overshoots the cursor by cornerSize-1 on the
+                    // right/bottom (the old moveTo(cursor) behaviour).
+                    QPoint edge = pos; // axes this handle does not drag keep offset 0
+                    switch (d->corner) {
+                        case TOP_LEFT:     edge = selectionRect.topLeft();     break;
+                        case TOP_RIGHT:    edge = selectionRect.topRight();    break;
+                        case BOTTOM_RIGHT: edge = selectionRect.bottomRight(); break;
+                        case BOTTOM_LEFT:  edge = selectionRect.bottomLeft();  break;
+                        case TOP_EDGE:     edge.setY(selectionRect.top());     break;
+                        case BOTTOM_EDGE:  edge.setY(selectionRect.bottom());  break;
+                        case LEFT_EDGE:    edge.setX(selectionRect.left());    break;
+                        case RIGHT_EDGE:   edge.setX(selectionRect.right());   break;
+                    }
+                    d->resizeGrabOffset = edge - pos;
+                }
             }
 
             if(d->selectionMode == SELECT && !selectionRect.isEmpty() && selectionRect.contains(pos))
@@ -636,7 +717,7 @@ void PointerTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
                     // Clear selection so no stale corner rects remain.
                     d->firstPos  = pos;
                     d->secondPos = pos;
-                    d->topLeftCorner = d->topRightCorner = d->bottomLeftCorner = d->bottomRightCorner = QRect();
+                    clearCornerRects(d);
                     emit selectionChanged(QPolygon());
                     if (m_paintDevice)
                     {
@@ -649,7 +730,7 @@ void PointerTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
                         painter.translate(c.x(), c.y());
                         if (d->overlayRotation != 0) painter.rotate(d->overlayRotation);
                         if (d->overlayScale != 1.0)  painter.scale(d->overlayScale, d->overlayScale);
-                        painter.drawImage(-d->image.width() / 2, -d->image.height() / 2, d->image);
+                        painter.drawImage(QPointF(-d->image.width() / 2.0, -d->image.height() / 2.0), d->image);
                         painter.end();
                         emit painted(m_paintDevice);
                     }
@@ -683,7 +764,10 @@ void PointerTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 
 void PointerTool::onMouseMove(const QPoint &pos)
 {
-    d->secondPos = pos;
+    // Not in HAND mode: secondPos is selection state, and recording the
+    // overlay drag there left a phantom selection after committing.
+    if (d->selectionMode != HAND)
+        d->secondPos = pos;
 
     if (m_paintDevice)
     {
@@ -717,8 +801,12 @@ void PointerTool::onMouseMove(const QPoint &pos)
                 const QPointF c = overlayCenter(QPoint(qRound(d->dragStartImagePos.x()),
                                                         qRound(d->dragStartImagePos.y())),
                                                  d->image);
-                const double origDist = (d->dragStartCanvasPos - c).manhattanLength();
-                const double currDist = (QPointF(pos) - c).manhattanLength();
+                // Euclidean distance: Manhattan length made the scale
+                // depend on drag direction (diagonal vs axis-aligned).
+                const QPointF origVec = d->dragStartCanvasPos - c;
+                const QPointF currVec = QPointF(pos) - c;
+                const double origDist = qSqrt(QPointF::dotProduct(origVec, origVec));
+                const double currDist = qSqrt(QPointF::dotProduct(currVec, currVec));
                 if (origDist > 1.0)
                     d->overlayScale = qMax(0.05, d->dragStartScale * (currDist / origDist));
                 updateCursor(Qt::SizeFDiagCursor);
@@ -750,63 +838,39 @@ void PointerTool::onMouseMove(const QPoint &pos)
         }
         else if(d->selectionMode == RESIZE)
         {
-            if(d->corner == TOP_LEFT)
-            {
-                d->topLeftCorner.moveTo(d->secondPos);
-                d->topRightCorner.moveTo(QPoint(d->topRightCorner.x(), d->topLeftCorner.y()));
-                d->bottomLeftCorner.moveTo(QPoint(d->topLeftCorner.x(), d->bottomLeftCorner.y()));
+            // Recompute from the bounds at grab time (not incrementally
+            // from the corner rects): the dragged edge follows
+            // cursor + grab offset exactly, and dragging past the
+            // opposite edge flips the selection via normalized()
+            // instead of producing an inverted/negative-size rect.
+            // Recomputing from the start bounds also means dragging
+            // back across the opposite edge un-flips cleanly.
+            QRect newRect = d->resizeStartRect;
+            const QPoint edge = pos + d->resizeGrabOffset;
+            switch (d->corner) {
+                case TOP_LEFT:     newRect.setTopLeft(edge);     break;
+                case TOP_RIGHT:    newRect.setTopRight(edge);    break;
+                case BOTTOM_RIGHT: newRect.setBottomRight(edge); break;
+                case BOTTOM_LEFT:  newRect.setBottomLeft(edge);  break;
+                case TOP_EDGE:     newRect.setTop(edge.y());     break;
+                case BOTTOM_EDGE:  newRect.setBottom(edge.y());  break;
+                case LEFT_EDGE:    newRect.setLeft(edge.x());    break;
+                case RIGHT_EDGE:   newRect.setRight(edge.x());   break;
             }
-            else if(d->corner == TOP_RIGHT)
-            {
-                d->topRightCorner.moveTo(d->secondPos);
-                d->topLeftCorner.moveTo(QPoint(d->topLeftCorner.x(), d->topRightCorner.y()));
-                d->bottomRightCorner.moveTo(QPoint(d->topRightCorner.x(), d->bottomRightCorner.y()));
-            }
-            else if(d->corner == BOTTOM_RIGHT)
-            {
-                d->bottomRightCorner.moveTo(d->secondPos);
-                d->topRightCorner.moveTo(QPoint(d->bottomRightCorner.x(), d->topRightCorner.y()));
-                d->bottomLeftCorner.moveTo(QPoint(d->bottomLeftCorner.x(), d->bottomRightCorner.y()));
-            }
-            else if(d->corner == BOTTOM_LEFT)
-            {
-                d->bottomLeftCorner.moveTo(d->secondPos);
-                d->topLeftCorner.moveTo(QPoint(d->bottomLeftCorner.x(), d->topLeftCorner.y()));
-                d->bottomRightCorner.moveTo(QPoint(d->bottomRightCorner.x(), d->bottomLeftCorner.y()));
-            }
-            else if(d->corner == TOP_EDGE)
-            {
-                d->topLeftCorner.moveTo(QPoint(d->topLeftCorner.x(), d->secondPos.y()));
-                d->topRightCorner.moveTo(QPoint(d->topRightCorner.x(), d->secondPos.y()));
-            }
-            else if(d->corner == BOTTOM_EDGE)
-            {
-                d->bottomLeftCorner.moveTo(QPoint(d->bottomLeftCorner.x(), d->secondPos.y()));
-                d->bottomRightCorner.moveTo(QPoint(d->bottomRightCorner.x(), d->secondPos.y()));
-            }
-            else if(d->corner == LEFT_EDGE)
-            {
-                d->topLeftCorner.moveTo(QPoint(d->secondPos.x(), d->topLeftCorner.y()));
-                d->bottomLeftCorner.moveTo(QPoint(d->secondPos.x(), d->bottomLeftCorner.y()));
-            }
-            else if(d->corner == RIGHT_EDGE)
-            {
-                d->topRightCorner.moveTo(QPoint(d->secondPos.x(), d->topRightCorner.y()));
-                d->bottomRightCorner.moveTo(QPoint(d->secondPos.x(), d->bottomRightCorner.y()));
-            }
+            d->resizeCurrentRect = newRect.normalized();
+            computeCornerRects(d->resizeCurrentRect.topLeft(), d->resizeCurrentRect.bottomRight(),
+                                selectionCornerSize(m_scale),
+                                d->topLeftCorner, d->topRightCorner, d->bottomRightCorner, d->bottomLeftCorner,
+                                d->topEdge, d->rightEdge, d->bottomEdge, d->leftEdge);
 
-            {
-                const QRect newRect(d->topLeftCorner.topLeft(), d->bottomRightCorner.bottomRight());
-                QPolygon selection;
-                if (d->selectionShape == PointerTool::ELLIPSE)
-                    selection = makeEllipsePolygon(newRect.topLeft(), newRect.bottomRight());
-                else if (d->selectionShape == PointerTool::LASSO)
-                    selection = mapPolygonToRect(d->resizeStartLasso, d->resizeStartRect, newRect);
-                else
-                    selection = QPolygon(newRect);
-
-                emit selectionChanged(selection);
-            }
+            QPolygon selection;
+            if (d->selectionShape == PointerTool::ELLIPSE)
+                selection = makeEllipsePolygon(d->resizeCurrentRect.topLeft(), d->resizeCurrentRect.bottomRight());
+            else if (d->selectionShape == PointerTool::LASSO)
+                selection = mapPolygonToRect(d->resizeStartLasso, d->resizeStartRect, d->resizeCurrentRect);
+            else
+                selection = QPolygon(d->resizeCurrentRect);
+            emit selectionChanged(selection);
             emit painted(m_paintDevice);
         }
         else if(d->selectionMode == STROKE)
@@ -859,6 +923,11 @@ void PointerTool::onMouseRelease(const QPoint &pos)
             // treat this release as a zero-size selection click that would
             // wipe the pre-existing selection marquee.
             d->overlayJustCommitted = false;
+            // firstPos was set at the commit press and secondPos tracked
+            // the drag since; reset both so no phantom selection remains.
+            d->firstPos  = pos;
+            d->secondPos = pos;
+            clearCornerRects(d);
             return;
         }
         if(d->firstPos == d->secondPos && d->lassoPolygon.size() < 3)
@@ -873,7 +942,7 @@ void PointerTool::onMouseRelease(const QPoint &pos)
             if(topLeft.x() > bottomRight.x()) {temp = topLeft.x();topLeft.setX(bottomRight.x());bottomRight.setX(temp);}
             if(topLeft.y() > bottomRight.y()) {temp = topLeft.y();topLeft.setY(bottomRight.y());bottomRight.setY(temp);}
 
-            const int cornerSize = (m_scale > 1.0f) ? 20 : (m_scale < 0.5f ? 100 : 50);
+            const int cornerSize = selectionCornerSize(m_scale);
             QPolygon selection;
             if (d->selectionShape == PointerTool::LASSO) {
                 // Close the freehand polygon
@@ -899,10 +968,22 @@ void PointerTool::onMouseRelease(const QPoint &pos)
             }
             emit selectionChanged(selection);
 
+            // onFillRect() clears firstPos/secondPos/lassoPolygon, so
+            // save the selection first and restore it before stroking;
+            // otherwise Fill+Stroke together stroked a degenerate
+            // zero-size rect/polygon. Fill first, stroke on top.
+            const QPoint   savedFirstPos  = d->firstPos;
+            const QPoint   savedSecondPos = d->secondPos;
+            const QPolygon savedLasso     = d->lassoPolygon;
             if(d->fillEnabled) {
                 onFillRect();
             }
             if(d->strokeEnabled) {
+                if(d->fillEnabled) {
+                    d->firstPos     = savedFirstPos;
+                    d->secondPos    = savedSecondPos;
+                    d->lassoPolygon = savedLasso;
+                }
                 onStrokeRect();
             }
         }
@@ -910,14 +991,17 @@ void PointerTool::onMouseRelease(const QPoint &pos)
     }
     else if(d->selectionMode == RESIZE)
     {
-        const QRect newRect(d->topLeftCorner.topLeft(), d->bottomRightCorner.bottomRight());
+        // resizeCurrentRect is already normalised (dragging past the
+        // opposite edge flips rather than inverts) and, unlike the old
+        // corner-rect-derived bounds, a press-release with no drag
+        // leaves the selection exactly as it was (the old bounds were
+        // one pixel short on the right/bottom).
+        const QRect newRect = d->resizeCurrentRect.normalized();
         if (d->selectionShape == PointerTool::LASSO)
             d->lassoPolygon = mapPolygonToRect(d->resizeStartLasso, d->resizeStartRect, newRect);
         d->firstPos = newRect.topLeft();
         d->secondPos = newRect.bottomRight();
-        // Corner rects already track the dragged bounds; refresh the edge
-        // hotspots to match so a follow-up edge-drag hits the right spot.
-        const int cornerSize = (m_scale > 1.0f) ? 20 : (m_scale < 0.5f ? 100 : 50);
+        const int cornerSize = selectionCornerSize(m_scale);
         computeCornerRects(d->firstPos, d->secondPos, cornerSize,
                             d->topLeftCorner, d->topRightCorner, d->bottomRightCorner, d->bottomLeftCorner,
                             d->topEdge, d->rightEdge, d->bottomEdge, d->leftEdge);
@@ -929,7 +1013,7 @@ void PointerTool::onMouseRelease(const QPoint &pos)
         const QPoint delta = d->secondPos - d->dragAnchor;
         d->firstPos = d->moveStartFirst + delta;
         d->secondPos = d->moveStartSecond + delta;
-        const int cornerSize = (m_scale > 1.0f) ? 20 : (m_scale < 0.5f ? 100 : 50);
+        const int cornerSize = selectionCornerSize(m_scale);
         QPolygon selection;
         if (d->selectionShape == PointerTool::LASSO && !d->lassoStartPolygon.isEmpty()) {
             d->lassoPolygon = d->lassoStartPolygon.translated(delta);
@@ -1007,6 +1091,8 @@ void PointerTool::onHover(const QPoint &pos)
 
 void PointerTool::onKeyPressed(QKeyEvent *keyEvent)
 {
+    if (d->selectionMode == HAND)
+        return;
     if (d->firstPos == d->secondPos && d->lassoPolygon.isEmpty())
         return;
 
@@ -1022,7 +1108,6 @@ void PointerTool::onKeyPressed(QKeyEvent *keyEvent)
     d->firstPos  += delta;
     d->secondPos += delta;
 
-    const int cornerSize = (m_scale > 1.0f) ? 20 : (m_scale < 0.5f ? 100 : 50);
     QPolygon selection;
     if (d->selectionShape == PointerTool::LASSO && !d->lassoPolygon.isEmpty()) {
         d->lassoPolygon.translate(delta);
@@ -1030,23 +1115,18 @@ void PointerTool::onKeyPressed(QKeyEvent *keyEvent)
         const QRect bb = selection.boundingRect();
         d->firstPos  = bb.topLeft();
         d->secondPos = bb.bottomRight();
-        d->topLeftCorner     = QRect();
-        d->topRightCorner    = QRect();
-        d->bottomRightCorner = QRect();
-        d->bottomLeftCorner  = QRect();
     } else if (d->selectionShape == PointerTool::ELLIPSE) {
         selection = makeEllipsePolygon(d->firstPos, d->secondPos);
-        d->topLeftCorner     = QRect();
-        d->topRightCorner    = QRect();
-        d->bottomRightCorner = QRect();
-        d->bottomLeftCorner  = QRect();
     } else {
         selection = QPolygon(QRect(d->firstPos, d->secondPos).normalized());
-        d->topLeftCorner     = QRect(selection.at(0).x(),              selection.at(0).y(),              cornerSize, cornerSize);
-        d->topRightCorner    = QRect(selection.at(1).x() - cornerSize, selection.at(1).y(),              cornerSize, cornerSize);
-        d->bottomRightCorner = QRect(selection.at(2).x() - cornerSize, selection.at(2).y() - cornerSize, cornerSize, cornerSize);
-        d->bottomLeftCorner  = QRect(selection.at(3).x(),              selection.at(3).y() - cornerSize, cornerSize, cornerSize);
     }
+    // Refresh all hotzones (corners + edges) for every shape; the old
+    // code cleared the corners for ellipse/lasso and left stale edge
+    // strips behind for rect.
+    const QRect bounds = QRect(d->firstPos, d->secondPos).normalized();
+    computeCornerRects(bounds.topLeft(), bounds.bottomRight(), selectionCornerSize(m_scale),
+                        d->topLeftCorner, d->topRightCorner, d->bottomRightCorner, d->bottomLeftCorner,
+                        d->topEdge, d->rightEdge, d->bottomEdge, d->leftEdge);
     emit selectionChanged(selection);
     emit painted(m_paintDevice);
 }

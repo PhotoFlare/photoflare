@@ -23,6 +23,7 @@
 #include "RulerWidget.h"
 
 class PaintWidgetPrivate;
+class QPainterPath;
 class QProgressIndicator;
 class Tool;
 
@@ -64,6 +65,18 @@ public:
     void clearUndoHistory();
     void setSelectionVisible(bool visible);
     QPolygon selection();
+    // True when the polygon is exactly the four corners of its bounding
+    // rect (any starting corner / closing point), i.e. a plain rectangle
+    // selection rather than a lasso/ellipse/wand shape.
+    static bool isRectSelection(const QPolygon &selection);
+    // Clip path covering the selected pixels. Selection vertices are pixel
+    // coordinates, so a path through the vertices alone would cut off the
+    // right column and bottom row; rectangles use x+w/y+h bounds and other
+    // shapes are expanded 0.5px outward.
+    static QPainterPath selectionClipPath(const QPolygon &selection);
+    // Bumped whenever the image content changes; async workers capture it
+    // and discard their result if the canvas moved on meanwhile.
+    quint64 imageGeneration() const;
     bool isSelectionVisible();
     void setHotspotVisble(bool visible);
     void clearStrokeSnapshot();
@@ -95,6 +108,7 @@ protected:
 
 private:
     PaintWidgetPrivate *d;
+    quint64 m_imageGeneration = 0;
     QList<QImage> historyList;
     int historyIndex;
     QProgressIndicator *progressIndicator;

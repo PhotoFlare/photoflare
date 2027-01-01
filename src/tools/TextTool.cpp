@@ -26,6 +26,9 @@ public:
     TextToolPrivate()
     {
         textRect = QRect(0,0,0,0);
+        color = Qt::black;
+        antialiasEnabled = false;
+        previewMode = false;
     }
     QPoint firstPos;
     QPoint secondPos;
@@ -58,7 +61,7 @@ void TextTool::setText(const QString &text, const QFont &font, const QColor &col
     d->position = position;
 
     QFontMetrics fontMetrics(font);
-    d->textRect = fontMetrics.boundingRect(d->textRect ,Qt::TextLongestVariant, text);
+    d->textRect = fontMetrics.boundingRect(QRect(), Qt::TextLongestVariant, text);
 
     if(d->position == "left")
     {
@@ -115,7 +118,7 @@ void TextTool::drawText()
         Qt::AlignmentFlag alignFlag = Qt::AlignLeft;
         if (d->position == "center") alignFlag = Qt::AlignHCenter;
         else if (d->position == "right") alignFlag = Qt::AlignRight;
-        painter.drawText(d->textRect, alignFlag, d->text);
+        painter.drawText(d->textRect, Qt::TextWordWrap | alignFlag, d->text);
         painter.end();
         emit painted(m_paintDevice);
     }

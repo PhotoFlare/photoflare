@@ -31,10 +31,19 @@ public:
     {
         primaryPen = QPen(QBrush(), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         secondaryPen = QPen(QBrush(), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        mouseButton = Qt::NoButton;
+        radius = 10;
+        pressure = 10;
+        step = 1;
+        fixed = false;
+        precise = false;
+        diffuse = false;
         selectMode = false;
+        pressSelectMode = false;
         selectPos = QPoint(0,0);
         offset = QPoint(0,0);
         firstRun = true;
+        opacity = 1.0f;
     }
     QPoint lastPos;
     QPen primaryPen;
@@ -47,6 +56,7 @@ public:
     bool precise;
     bool diffuse;
     bool selectMode;
+    bool pressSelectMode;
     bool firstRun;
     QPoint selectPos;
     QPoint offset;
@@ -147,6 +157,7 @@ QCursor StampTool::getCursor()
 
 void StampTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {
+    d->pressSelectMode = d->selectMode;
     if(d->firstRun == true)
     {
         QMessageBox msgBox;
@@ -183,6 +194,8 @@ void StampTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 
 void StampTool::onMouseMove(const QPoint &pos)
 {
+    if (d->selectMode || d->mouseButton == Qt::NoButton || d->origin.isNull())
+        return;
     if (m_paintDevice)
     {
         const QImage *image = dynamic_cast<QImage*>(m_paintDevice);
@@ -239,7 +252,7 @@ void StampTool::onMouseMove(const QPoint &pos)
                 if(base.x() + i < 0 || base.y() + j < 0)
                     continue;
 
-                if(base.x() + i >= image->width() || base.y() + j >= image->height())
+                if(base.x() + i >= d->origin.width() || base.y() + j >= d->origin.height())
                     continue;
 
                 if(i*i + j*j > d->radius*d->radius/4)
@@ -249,14 +262,13 @@ void StampTool::onMouseMove(const QPoint &pos)
 
                 if(!d->precise)
                 {
-                    if(i*i + j*j > d->radius*d->radius/16)
-                    {
-                        painterPix.setOpacity(((float)1 - ((float)(i*i + j*j) / (float)(d->radius*d->radius/4)))/10.0f);
-                    }
-                    else
-                    {
-                        painterPix.setOpacity(1.f);
-                    }
+                    // Continuous falloff: 1 at the centre, 0 at the rim.
+                    float falloff = 1.0f - (float)(i*i + j*j) / (float)qMax(1, d->radius*d->radius/4);
+                    painterPix.setOpacity(qMax(0.0f, falloff));
+                }
+                else
+                {
+                    painterPix.setOpacity(1.f);
                 }
                 painterPix.drawPoint(i+d->radius/2, j+d->radius/2);
             }
@@ -276,7 +288,7 @@ void StampTool::onMouseRelease(const QPoint &pos)
 {
     Q_UNUSED(pos);
     d->mouseButton = Qt::NoButton;
-    if(!d->selectMode && !d->fixed)
+    if(!d->pressSelectMode && !d->fixed)
         d->selectPos.setX(-1);
 
     emit painted(m_paintDevice);

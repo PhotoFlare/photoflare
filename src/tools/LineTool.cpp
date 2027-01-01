@@ -29,6 +29,11 @@ public:
     {
         primaryPen = QPen(QBrush(), 1, Qt::DotLine, Qt::RoundCap, Qt::MiterJoin);
         secondaryPen = QPen(QBrush(), 1, Qt::DashDotLine, Qt::RoundCap, Qt::MiterJoin);
+        mouseButton = Qt::NoButton;
+        antialias = false;
+        opacity = 100;
+        oneWayArrow = false;
+        twoWaysArrow = false;
     }
     QPoint firstPos;
     QPoint secondPos;
@@ -113,6 +118,12 @@ void LineTool::drawArrow(QPainter& painter, QPoint pFrom, QPoint pTo, QPoint& pO
     float ta;
 
     QPen pen = d->mouseButton == Qt::LeftButton ? d->primaryPen : d->secondaryPen;
+
+    if (pFrom == pTo)
+    {
+        pOutMedian = pTo;
+        return;
+    }
 
     aptPoly[0] = pTo;
 
@@ -214,31 +225,48 @@ void LineTool::onMouseMove(const QPoint &pos)
     if (m_paintDevice) {
         const QImage *image = dynamic_cast<QImage*>(m_paintDevice);
         QImage surface = *image;
-        QPainter painter(&surface);
         QPen pen = d->mouseButton == Qt::LeftButton ? d->primaryPen : d->secondaryPen;
 
-        QBrush brush = QBrush(pen.color(), Qt::SolidPattern);
-        painter.setBrush(brush);
-
-        Qt::PenStyle penStyle = pen.style();
-        pen.setStyle(Qt::SolidLine);
-        painter.setPen(pen);
-
-        QPoint firstPos = d->firstPos;
-        QPoint secondPos = d->secondPos;
-        if(d->oneWayArrow)
-            drawArrow(painter, d->firstPos, d->secondPos, secondPos);
-
-        if(d->twoWaysArrow)
+        // Same path as onMouseRelease: draw at full opacity (with antialiasing)
+        // onto a transparent intermediate, then composite at the set opacity, so
+        // the preview matches the committed line.
+        QImage tempImage(image->width(), image->height(), QImage::Format_ARGB32);
+        tempImage.fill(Qt::transparent);
         {
-            drawArrow(painter, d->firstPos, d->secondPos, secondPos);
-            drawArrow(painter, d->secondPos, d->firstPos, firstPos);
+            QPainter painter(&tempImage);
+            if (d->antialias)
+                painter.setRenderHint(QPainter::Antialiasing);
+
+            QBrush brush = QBrush(pen.color(), Qt::SolidPattern);
+            painter.setBrush(brush);
+
+            Qt::PenStyle penStyle = pen.style();
+            pen.setStyle(Qt::SolidLine);
+            painter.setPen(pen);
+
+            QPoint firstPos = d->firstPos;
+            QPoint secondPos = d->secondPos;
+            if(d->oneWayArrow)
+                drawArrow(painter, d->firstPos, d->secondPos, secondPos);
+
+            if(d->twoWaysArrow)
+            {
+                drawArrow(painter, d->firstPos, d->secondPos, secondPos);
+                drawArrow(painter, d->secondPos, d->firstPos, firstPos);
+            }
+
+            pen.setStyle(penStyle);
+            painter.setPen(pen);
+
+            painter.drawLine(firstPos, secondPos);
         }
-
-        pen.setStyle(penStyle);
-        painter.setPen(pen);
-
-        painter.drawLine(firstPos, secondPos);
+        {
+            QPainter painter(&surface);
+            if (d->antialias)
+                painter.setRenderHint(QPainter::Antialiasing);
+            painter.setOpacity((float)d->opacity / 100.0f);
+            painter.drawImage(QPoint(0, 0), tempImage);
+        }
         {
             QPen linePen = d->mouseButton == Qt::LeftButton ? d->primaryPen : d->secondaryPen;
             int expansion = linePen.width() / 2 + 1;

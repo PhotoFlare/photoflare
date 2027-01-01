@@ -105,26 +105,52 @@ void NewDialog::setImageSize(QSize size)
     original_height_px = size.height();
     width_px = size.width();
     height_px = size.height();
+    if (original_height_px > 0)
+        imageRatio = original_width_px / original_height_px;
 
-    if (currentUnit == PCT) {
+    // Display the pixel size converted into the current unit. Writing the
+    // raw pixel count into a Cm/Inches spinbox made valueChanged convert
+    // it back as centimetres/inches and inflate the size by the DPI.
+    // Signals are blocked so the rounded display value cannot drift the
+    // exact pixel size stored above.
+    float resolution_in = ui->imageRvalue->value();
+    if (ui->imageResCombo->currentIndex() == PPM)
+        resolution_in = resolution_in * CM_IN_INCH;
+    if (!(resolution_in > 0))
+        resolution_in = 96.0f;
+
+    double displayWidth = width_px;
+    double displayHeight = height_px;
+    int decimals = 0;
+    if (currentUnit == CM) {
+        decimals = 2;
+        displayWidth = width_px / resolution_in * CM_IN_INCH;
+        displayHeight = height_px / resolution_in * CM_IN_INCH;
+    } else if (currentUnit == IN) {
+        decimals = 2;
+        displayWidth = width_px / resolution_in;
+        displayHeight = height_px / resolution_in;
+    } else if (currentUnit == PCT) {
         // Base must be updated before the spinboxes so valueChanged uses the right base
         base_width_px  = size.width();
         base_height_px = size.height();
-        ui->imageWvalue->blockSignals(true);
-        ui->imageHvalue->blockSignals(true);
-        ui->imageWvalue->setValue(100.0);
-        ui->imageHvalue->setValue(100.0);
-        ui->imageWvalue->blockSignals(false);
-        ui->imageHvalue->blockSignals(false);
-        width_px  = base_width_px;
-        height_px = base_height_px;
-        ui->pixelWvalue->setValue(width_px);
-        ui->pixelHvalue->setValue(height_px);
-        ui->memoryValue->setValue((((width_px * height_px) * 3) / 1024) / 1024);
-    } else {
-        ui->imageWvalue->setValue(size.width());
-        ui->imageHvalue->setValue(size.height());
+        decimals = 2;
+        displayWidth = 100.0;
+        displayHeight = 100.0;
     }
+
+    ui->imageWvalue->blockSignals(true);
+    ui->imageHvalue->blockSignals(true);
+    ui->imageWvalue->setDecimals(decimals);
+    ui->imageHvalue->setDecimals(decimals);
+    ui->imageWvalue->setValue(displayWidth);
+    ui->imageHvalue->setValue(displayHeight);
+    ui->imageWvalue->blockSignals(false);
+    ui->imageHvalue->blockSignals(false);
+
+    ui->pixelWvalue->setValue(width_px);
+    ui->pixelHvalue->setValue(height_px);
+    ui->memoryValue->setValue((((width_px * height_px) * 3) / 1024) / 1024);
 }
 
 QColor NewDialog::backgroundColor() const
@@ -140,8 +166,10 @@ bool NewDialog::backgroundColorEnabled()
 
 void NewDialog::on_buttonBox_accepted()
 {
-    m_chosenSize.setWidth(width_px);
-    m_chosenSize.setHeight(height_px);
+    // Round instead of truncating the float pixel size, and never hand
+    // back a zero/negative dimension for the canvas to allocate.
+    m_chosenSize.setWidth(qMax(1, qRound(width_px)));
+    m_chosenSize.setHeight(qMax(1, qRound(height_px)));
 
     // Don't persist Percent as the shared unit — it is only meaningful for ResizeImage
     if(currentUnit != PCT)
@@ -233,13 +261,21 @@ void NewDialog::on_imageWHcombo_currentIndexChanged(int index)
     if(ui->imageResCombo->currentIndex() == PPM)
         resoulution_in = resoulution_in * CM_IN_INCH;
 
+    if (!(resoulution_in > 0))
+        resoulution_in = 96.0f;
+
+    // Block valueChanged while redisplaying: it would recompute width_px/
+    // height_px from the rounded Cm/Inches/Percent text and drift the
+    // exact pixel size on every unit or resolution switch.
+    ui->imageWvalue->blockSignals(true);
+    ui->imageHvalue->blockSignals(true);
     if(index == PX)
     {
         currentUnit = index;
-        ui->imageWvalue->setValue(width_px);
-        ui->imageHvalue->setValue(height_px);
         ui->imageWvalue->setDecimals(0);
         ui->imageHvalue->setDecimals(0);
+        ui->imageWvalue->setValue(width_px);
+        ui->imageHvalue->setValue(height_px);
     }
     else if(index == CM)
     {
@@ -267,6 +303,11 @@ void NewDialog::on_imageWHcombo_currentIndexChanged(int index)
         ui->imageWvalue->setValue(base_width_px  > 0 ? width_px  / base_width_px  * 100.0f : 100.0f);
         ui->imageHvalue->setValue(base_height_px > 0 ? height_px / base_height_px * 100.0f : 100.0f);
     }
+    ui->imageWvalue->blockSignals(false);
+    ui->imageHvalue->blockSignals(false);
+    ui->pixelWvalue->setValue(width_px);
+    ui->pixelHvalue->setValue(height_px);
+    ui->memoryValue->setValue((((width_px * height_px) * 3) / 1024) / 1024);
 }
 
 void NewDialog::on_imageRvalue_valueChanged(double value)

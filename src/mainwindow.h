@@ -284,11 +284,19 @@ private:
     void updateStatusArea(int width, int height);
     void clearStatusArea();
 
-    void applyThreadedFilter(QString filterName, double doubleVal = 0.0, std::function<void(PaintWidget*)> postProcess = nullptr);
+    // ignoreSelectionMask is for geometric transforms (flip/rotate/trim/
+    // frame): the whole image moves, so compositing only inside the old
+    // selection would corrupt the result. postProcess then transforms or
+    // clears the selection to match the new geometry.
+    void applyThreadedFilter(QString filterName, double doubleVal = 0.0, std::function<void(PaintWidget*)> postProcess = nullptr, bool ignoreSelectionMask = false);
     void applyThreadedFilterMP(QString filterName, double doubleVal = 0.0);
     // Apply a filtered image to a widget, compositing inside the active
-    // selection only when the result has the same dimensions as the original.
-    void applyFilteredImage(PaintWidget *widget, const QImage &original, const QImage &filtered);
+    // selection only when the result has the same dimensions as the original
+    // and ignoreSelectionMask is false. Null widget/result is a no-op.
+    void applyFilteredImage(PaintWidget *widget, const QImage &original, const QImage &filtered, bool ignoreSelectionMask = false);
+    // Clear the selection on both the widget and the PointerTool, which
+    // keep separate copies that must stay in sync.
+    void clearSelection(PaintWidget *widget);
 
     void loadPlugins();
     void showFilterDialog(IFilterPlugin* plugin);

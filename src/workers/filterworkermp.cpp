@@ -22,9 +22,11 @@
 #include <cmath>
 #include "omp.h"
 
+#include <QCoreApplication>
 #include <QDebug>
+#include <QThread>
 
-FilterWorkerMP::FilterWorkerMP(QObject *parent) : QObject(parent)
+FilterWorkerMP::FilterWorkerMP(QObject *parent) : QObject(parent), m_parent(nullptr), currentDouble(0)
 {
 }
 
@@ -45,6 +47,19 @@ void FilterWorkerMP::setDoubleVal(double v)
 
 void FilterWorkerMP::process()
 {
+    // Same cleanup as FilterWorker: thread and worker have no QObject
+    // parent and MainWindow never deletes them.
+    QThread *workerThread = thread();
+    if (workerThread && QCoreApplication::instance() &&
+        workerThread != QCoreApplication::instance()->thread()) {
+        connect(this, &FilterWorkerMP::filterProcessFinished,
+                workerThread, &QThread::quit);
+        connect(workerThread, &QThread::finished,
+                this, &QObject::deleteLater);
+        connect(workerThread, &QThread::finished,
+                workerThread, &QObject::deleteLater);
+    }
+
     QImage newImage = currentImage;
     bool errorReported = false;
 
@@ -52,15 +67,27 @@ void FilterWorkerMP::process()
     int w = currentImage.width();
     int h = currentImage.height();
 
+    if (currentImage.isNull() || w <= 0 || h <= 0) {
+        emit filterProcessFinished(currentImage);
+        return;
+    }
+    // No more slices than rows, and detach so parallel setPixel writes
+    // below do not race on implicit-sharing detach.
+    maxThreads = qBound(1, maxThreads, h);
+    newImage.detach();
+
     #pragma omp parallel shared(currentImage, newImage, errorReported) firstprivate(maxThreads, w, h)
 {
     #pragma omp for schedule(dynamic) nowait
     for(int thread=0;thread<maxThreads;thread++) {
-        int top = std::ceil(h/float(maxThreads))*thread;
-        int bottom = std::min(h,int(std::ceil(h/float(maxThreads))*(thread+1)))-1;
+        const int sliceHeight = (h + maxThreads - 1) / maxThreads;
+        int top = sliceHeight * thread;
+        if (top >= h)
+            continue; // empty slice
+        int bottom = std::min(h, top + sliceHeight) - 1;
 
 //        qDebug() << "iteration: " << thread;
-        QImage currentImageSlice = currentImage.copy(0,top,w,bottom-top);
+        QImage currentImageSlice = currentImage.copy(0,top,w,bottom-top+1);
 //        qDebug() << "args: " << 0 << ", " << top << ", " << w << ", " << bottom;
         QImage newImageSlice(currentImageSlice);
 //        qDebug() << "current image dims: " +currentImageSlice.height() << ", " << currentImageSlice.width();
@@ -87,11 +114,11 @@ void FilterWorkerMP::process()
         }
         else if(currentFilter == "contrastminus")
         {
-            newImageSlice = FilterManager::instance()->setContrast(currentImageSlice, 0.5);
+            newImageSlice = FilterManager::instance()->setContrast(currentImageSlice, -10);
         }
         else if(currentFilter == "contrastplus")
         {
-            newImageSlice = FilterManager::instance()->setContrast(currentImageSlice, 1.0);
+            newImageSlice = FilterManager::instance()->setContrast(currentImageSlice, 10);
         }
         else if(currentFilter == "brightminus")
         {
@@ -281,6 +308,11 @@ void FilterWorkerMP::process()
         {
             newImageSlice = FilterManager::instance()->colourthreshold(currentImageSlice);
         }
+        else
+        {
+            // Unknown filter: leave the slice unmodified.
+            newImageSlice = currentImageSlice;
+        }
 
         } catch (const std::exception &e) {
             qWarning() << "Filter" << currentFilter << "failed on a slice, that slice left unmodified:" << e.what();
@@ -300,11 +332,13 @@ void FilterWorkerMP::process()
             }
         }
 
-        // Setup new image by joining the slices together
-        for(int y=0; y<bottom-top;y++)
+        // Setup new image by joining the slices together. The +1 keeps
+        // the last row of each slice (dropping it left unfiltered
+        // stripes); bounds checks cover filters that change slice size.
+        for(int y=0; y<bottom-top+1 && y<newImageSlice.height();y++)
         {
             int outputY = y+top;
-            for(int x=0;x<w;x++)
+            for(int x=0;x<w && x<newImageSlice.width();x++)
             {
                 newImage.setPixel(x,outputY,newImageSlice.pixel(x,y));
             }

@@ -29,7 +29,13 @@ public:
         primaryPen = QPen(QBrush(), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         secondaryPen = QPen(QBrush(), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         pixmap = QPixmap(32,32);
+        radius = 10;
+        pressure = 10;
+        dispersion = 50;
+        rainbow = false;
         rainbowColor = QColor(255,0,0);
+        opacity = 1.0f;
+        mouseButton = Qt::NoButton;
     }
     QPoint lastPos;
     QPen primaryPen;

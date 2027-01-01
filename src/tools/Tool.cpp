@@ -22,7 +22,8 @@
 
 Tool::Tool(QObject *parent)
     : QObject(parent)
-    , m_paintDevice(nullptr){}
+    , m_paintDevice(nullptr)
+    , m_scale(1.0f){}
 
 Tool::~Tool()
 {

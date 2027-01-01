@@ -25,7 +25,7 @@ class ColourPickerToolPrivate
 {
 public:
     QPoint lastPos;
-    Qt::MouseButton mouseButton;
+    Qt::MouseButton mouseButton = Qt::NoButton;
     QCursor cursor = QCursor(QPixmap (QString(":/cursors/assets/cursors/color-picker.png")));
 };
 
@@ -40,9 +40,7 @@ ColourPickerTool::~ColourPickerTool()
 
 void ColourPickerTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {
-    // Offset for colour picker icon
-    QPoint newPos(pos.x()-3,pos.y()+2);
-    d->lastPos = newPos;
+    d->lastPos = pos;
 
     switch(button)
     {

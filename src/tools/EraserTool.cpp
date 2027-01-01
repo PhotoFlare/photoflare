@@ -26,6 +26,7 @@ public:
     EraserToolPrivate ()
     {
         primaryPen.setColor(Qt::white);
+        mouseButton = Qt::NoButton;
     }
     QPen primaryPen;
     QPen secondaryPen;
@@ -109,6 +110,8 @@ void EraserTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
     QPainter painter(m_paintDevice);
     if (static_cast<QImage*>(m_paintDevice)->hasAlphaChannel())
         painter.setCompositionMode(QPainter::CompositionMode_Clear);
+    else
+        pen.setColor(d->secondaryPen.color());
     painter.setPen(pen);
     painter.drawPoint(pos.x(), pos.y());
     painter.end();
@@ -128,6 +131,8 @@ void EraserTool::onMouseMove(const QPoint &pos)
 
         if (static_cast<QImage*>(m_paintDevice)->hasAlphaChannel())
             painter.setCompositionMode(QPainter::CompositionMode_Clear);
+        else
+            pen.setColor(d->secondaryPen.color());
 
         int w = pen.width();
         if(pen.capStyle() == Qt::SquareCap && w > 1)
@@ -172,4 +177,10 @@ void EraserTool::onMouseMove(const QPoint &pos)
         d->lastPos = pos;
         emit painted(m_paintDevice, QRect(prevPos, pos).normalized().adjusted(-half, -half, half, half));
     }
+}
+
+void EraserTool::onMouseRelease(const QPoint &pos)
+{
+    Q_UNUSED(pos);
+    d->mouseButton = Qt::NoButton;
 }

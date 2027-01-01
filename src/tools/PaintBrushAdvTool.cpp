@@ -30,12 +30,17 @@ public:
     {
         primaryPen = QPen(QBrush(), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         secondaryPen = QPen(QBrush(), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        pressure = 10;
+        opacity = 1.0f;
+        fade = false;
+        step = 1;
         mouseButton = Qt::NoButton;
     }
     QPoint lastPos;
     QPen primaryPen;
     QPen secondaryPen;
     QPixmap pixmap;
+    QPixmap tintedPixmap;
     int pressure;
     float opacity;
     bool fade;
@@ -124,22 +129,30 @@ void PaintBrushAdvTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
     if (d->mouseButton != Qt::NoButton)
         return;
     d->lastPos = pos;
+    d->lastStep = pos;
     d->mouseButton = button;
 
     QPen pen = d->mouseButton == Qt::LeftButton ? d->primaryPen : d->secondaryPen;
     int w = d->primaryPen.width();
 
-    // Setup the pixmap to paint
-    QPixmap pxr(d->pixmap.size());
-    pxr.fill(pen.color());
-    pxr.setMask(d->pixmap.createMaskFromColor(Qt::transparent));
-    d->pixmap = pxr;
+    // Setup the pixmap to paint: tint a copy of the brush with SourceIn so the
+    // brush's alpha gradient is preserved (a 1-bit mask would flatten it), and
+    // leave the original brush pixmap untouched for the next stroke.
+    d->tintedPixmap = QPixmap(d->pixmap.size());
+    if (!d->tintedPixmap.isNull())
+    {
+        d->tintedPixmap.fill(Qt::transparent);
+        QPainter tintPainter(&d->tintedPixmap);
+        tintPainter.drawPixmap(0, 0, d->pixmap);
+        tintPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        tintPainter.fillRect(d->tintedPixmap.rect(), pen.color());
+    }
     d->opacity = qPow(((float)d->pressure / 10.0f), 2);
 
     // Paint with single click
     QPainter painter(m_paintDevice);
     painter.setOpacity(d->opacity);
-    painter.drawPixmap(pos.x() - w/2, pos.y() - w/2, d->pixmap);
+    painter.drawPixmap(pos.x() - w/2, pos.y() - w/2, d->tintedPixmap);
     int half = w / 2 + 1;
     emit painted(m_paintDevice, QRect(pos, pos).adjusted(-half, -half, half, half));
 }
@@ -155,38 +168,20 @@ void PaintBrushAdvTool::onMouseMove(const QPoint &pos)
 
         {
             QPainter painter(m_paintDevice);
-            if(x1 > x2)
-            {
-                int temp = x1; x1 = x2; x2 = temp;
-                temp = y1; y1 = y2; y2 = temp;
-            }
-
             int w = d->primaryPen.width();
-            for(int y, x = x1; x < x2; x += 1)
+
+            // Walk the segment once along its main axis; running an x-loop and
+            // a y-loop stamped most points twice.
+            int steps = qMax(qAbs(x2 - x1), qAbs(y2 - y1));
+            for(int i = 1; i <= steps; i++)
             {
-                y = (x - x1)*(y2 - y1)/(x2 - x1) + y1;
+                int x = x1 + qRound((float)(x2 - x1) * i / steps);
+                int y = y1 + qRound((float)(y2 - y1) * i / steps);
                 if(qSqrt(qPow(x - d->lastStep.x(), 2) + qPow(y - d->lastStep.y(), 2)) >= d->step )
                 {
                     painter.setOpacity(d->opacity);
-                    painter.drawPixmap(x - w/2, y - w/2, d->pixmap);
-                    d->lastStep = pos;
-                }
-            }
-
-            if(y1 > y2)
-            {
-                int temp = x1; x1 = x2; x2 = temp;
-                temp = y1; y1 = y2; y2 = temp;
-            }
-
-            for(int x, y = y1; y < y2; y += 1)
-            {
-                x = (y - y1)*(x2 - x1)/(y2 - y1) + x1;
-                if(qSqrt(qPow(x - d->lastStep.x(), 2) + qPow(y - d->lastStep.y(), 2)) >= d->step )
-                {
-                    painter.setOpacity(d->opacity);
-                    painter.drawPixmap(x - w/2, y - w/2, d->pixmap);
-                    d->lastStep = pos;
+                    painter.drawPixmap(x - w/2, y - w/2, d->tintedPixmap);
+                    d->lastStep = QPoint(x, y);
                 }
             }
         }

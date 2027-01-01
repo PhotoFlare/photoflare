@@ -30,6 +30,7 @@
 #include <QGraphicsEffect>
 #include <QImageReader>
 #include <QTimer>
+#include <QtMath>
 
 #include <Magick++.h>
 
@@ -42,6 +43,99 @@
 #include "PaintWidget.h"
 #include "./Tool.h"
 #include "RulerWidget.h"
+
+// Scene coordinates are continuous; the pixel under a point is its floor,
+// not its truncation toward zero (which maps -0.5 to pixel 0 instead of -1).
+static QPoint scenePosToPixel(const QPointF &pos)
+{
+    return QPoint(qFloor(pos.x()), qFloor(pos.y()));
+}
+
+// The image is loaded with QImageReader::setAutoTransform(true), so the
+// EXIF orientation is already baked into the pixels. Reset the tag in the
+// preserved EXIF blob to 1 (normal); otherwise viewers would rotate the
+// saved file a second time. Bounds-checked TIFF walk: any malformed blob
+// is left untouched.
+static void resetExifOrientation(QByteArray &blob)
+{
+    int tiffOffset = 0;
+    if (blob.left(6) == QByteArray("Exif\0\0", 6))
+        tiffOffset = 6;
+    if (blob.size() < tiffOffset + 8)
+        return;
+
+    const auto byteAt = [&blob](int offset) -> int {
+        return static_cast<unsigned char>(blob.at(offset));
+    };
+    bool littleEndian;
+    if (byteAt(tiffOffset) == 'I' && byteAt(tiffOffset + 1) == 'I')
+        littleEndian = true;
+    else if (byteAt(tiffOffset) == 'M' && byteAt(tiffOffset + 1) == 'M')
+        littleEndian = false;
+    else
+        return;
+
+    const auto read16 = [&](int offset) -> quint32 {
+        const quint32 b0 = static_cast<quint32>(byteAt(offset));
+        const quint32 b1 = static_cast<quint32>(byteAt(offset + 1));
+        return littleEndian ? (b0 | (b1 << 8)) : ((b0 << 8) | b1);
+    };
+    const auto read32 = [&](int offset) -> quint32 {
+        quint32 value = 0;
+        for (int i = 0; i < 4; ++i) {
+            const int shift = littleEndian ? 8 * i : 8 * (3 - i);
+            value |= static_cast<quint32>(byteAt(offset + i)) << shift;
+        }
+        return value;
+    };
+    const auto write16 = [&](int offset, quint32 value) {
+        if (littleEndian) {
+            blob.data()[offset] = static_cast<char>(value & 0xff);
+            blob.data()[offset + 1] = static_cast<char>((value >> 8) & 0xff);
+        } else {
+            blob.data()[offset] = static_cast<char>((value >> 8) & 0xff);
+            blob.data()[offset + 1] = static_cast<char>(value & 0xff);
+        }
+    };
+    const auto write32 = [&](int offset, quint32 value) {
+        if (littleEndian) {
+            for (int i = 0; i < 4; ++i)
+                blob.data()[offset + i] = static_cast<char>((value >> (8 * i)) & 0xff);
+        } else {
+            for (int i = 0; i < 4; ++i)
+                blob.data()[offset + i] = static_cast<char>((value >> (8 * (3 - i))) & 0xff);
+        }
+    };
+
+    if (read16(tiffOffset + 2) != 42)
+        return;
+    quint32 ifdOffset = read32(tiffOffset + 4);
+    // IFD0, then the thumbnail IFD1 chain; cap iterations against cycles.
+    for (int ifdIndex = 0; ifdIndex < 4 && ifdOffset != 0; ++ifdIndex) {
+        const qint64 ifdPos = static_cast<qint64>(tiffOffset) + ifdOffset;
+        if (ifdPos + 2 > blob.size())
+            return;
+        const quint32 entryCount = read16(static_cast<int>(ifdPos));
+        const qint64 entriesPos = ifdPos + 2;
+        const qint64 nextPos = entriesPos + static_cast<qint64>(entryCount) * 12;
+        if (nextPos + 4 > blob.size())
+            return;
+        for (quint32 i = 0; i < entryCount; ++i) {
+            const int entryPos = static_cast<int>(entriesPos + static_cast<qint64>(i) * 12);
+            if (read16(entryPos) != 0x0112) // Orientation
+                continue;
+            const quint32 type = read16(entryPos + 2);
+            const quint32 count = read32(entryPos + 4);
+            if (count < 1)
+                continue;
+            if (type == 3)       // SHORT, stored in the first two value bytes
+                write16(entryPos + 8, 1);
+            else if (type == 4)  // LONG (non-standard for orientation)
+                write32(entryPos + 8, 1);
+        }
+        ifdOffset = read32(static_cast<int>(nextPos));
+    }
+}
 
 // ---------------------------------------------------------------------------
 // ImageCanvasItem — custom QGraphicsItem that paints directly from a QImage*,
@@ -323,13 +417,10 @@ public:
         if (pendingSelectionMask) {
             pendingSelectionMask = false;
             if (!selection.isEmpty() && !preStrokeSnapshot.isNull()) {
-                QPainterPath inside;
-                inside.addPolygon(selection);
-                inside.closeSubpath();
                 QImage result = preStrokeSnapshot;
                 QPainter p(&result);
                 p.setCompositionMode(QPainter::CompositionMode_Source);
-                p.setClipPath(inside);
+                p.setClipPath(PaintWidget::selectionClipPath(selection));
                 p.drawImage(0, 0, image);
                 image = result;
             }
@@ -359,10 +450,15 @@ public:
         pendingDirtyRect = QRect();
     }
 
-    void setImage(const QImage &image)
+    // Returns true when a size change invalidated (and cleared) the
+    // selection, whose coordinates no longer refer to the same pixels.
+    bool setImage(const QImage &image)
     {
         resetPendingUpdates();
         bool sizeChanged = (this->image.size() != image.size());
+        const bool selectionCleared = sizeChanged && !selection.isEmpty();
+        if (selectionCleared)
+            selection.clear();
         if(sizeChanged)
         {
             q->setSceneRect(image.rect());
@@ -390,6 +486,7 @@ public:
                 lines.append(yline);
             }
         }
+        return selectionCleared;
     }
 
     void disconnectLastTool()
@@ -418,9 +515,7 @@ public:
                 preStrokeSnapshot = image;
             else
                 preStrokeSnapshot = QImage();
-            int s_x = static_cast<int>(event->scenePos().x());
-            int s_y = static_cast<int>(event->scenePos().y());
-            currentTool->onMousePress(QPoint(s_x, s_y) , event->button());
+            currentTool->onMousePress(scenePosToPixel(event->scenePos()), event->button());
         }
     }
 
@@ -428,14 +523,13 @@ public:
     {
         if (currentTool)
         {
-            int s_x = static_cast<int>(event->scenePos().x());
-            int s_y = static_cast<int>(event->scenePos().y());
+            const QPoint pos = scenePosToPixel(event->scenePos());
             if(event->buttons() != Qt::LeftButton && event->buttons() != Qt::RightButton)
             {
-                currentTool->onHover(QPoint(s_x, s_y));
+                currentTool->onHover(pos);
                 return;
             }
-            currentTool->onMouseMove(QPoint(s_x, s_y));
+            currentTool->onMouseMove(pos);
         }
     }
 
@@ -443,9 +537,7 @@ public:
     {
         if (currentTool)
         {
-            int s_x = static_cast<int>(event->scenePos().x());
-            int s_y = static_cast<int>(event->scenePos().y());
-            currentTool->onMouseRelease(QPoint(s_x, s_y));
+            currentTool->onMouseRelease(scenePosToPixel(event->scenePos()));
             // The history entry must hold the masked result, so don't wait for
             // the update timer.
             applySelectionMask();
@@ -570,20 +662,31 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
     };
     bool exists = std::find(std::begin(rawExtensions), std::end(rawExtensions), fileNameNoExt.toUpper()) != std::end(rawExtensions);
 
+    // Bake EXIF orientation into the pixels; the preserved EXIF blob is
+    // patched below so saving does not rotate the image a second time.
+    bool loadedViaReader = false;
     if(exists)
     {
         QImageReader reader(imagePath);
+        reader.setAutoTransform(true);
         QSize size = reader.size();
         int w = size.width() -1;
         int h = size.height() -1;
         QSize newSize = QSize(w,h);
         reader.setScaledSize(newSize);
         QImage raw = reader.read();
+        loadedViaReader = !raw.isNull();
         d->initialize(raw);
     }
     else
     {
-        d->initialize(QImage(imagePath));
+        QImageReader reader(imagePath);
+        reader.setAutoTransform(true);
+        QImage image = reader.read();
+        loadedViaReader = !image.isNull();
+        if (image.isNull())
+            image = QImage(imagePath);
+        d->initialize(image);
     }
     d->imagePath = imagePath;
 
@@ -594,6 +697,10 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
         if (exifProfile.length() > 0) {
             d->exifBlob = QByteArray(static_cast<const char *>(exifProfile.data()),
                                      static_cast<int>(exifProfile.length()));
+            // Only when autoTransform actually ran: if loading fell back to
+            // an untransformed image, the original tag must stay as-is.
+            if (loadedViaReader)
+                resetExifOrientation(d->exifBlob);
         }
         std::string exifAttr = gmImage.attribute("EXIF:*");
         if (!exifAttr.empty()) {
@@ -719,17 +826,92 @@ void PaintWidget::setPaintTool(Tool *tool)
 
 void PaintWidget::setImage(const QImage &image)
 {
-    d->setImage(image);
+    if (image.isNull())
+        return;
+    const bool selectionCleared = d->setImage(image);
     updateRulers();
-    onContentChanged();
+    onContentChanged(); // also bumps the image generation
+    if (selectionCleared)
+        emit selectionChanged(false);
     this->contentChanged();
 }
 
 void PaintWidget::setImageOriginal(const QImage &image)
 {
+    if (image.isNull())
+        return;
     // Replace the image without creating any undo steps
-    d->setImage(image);
+    const bool selectionCleared = d->setImage(image);
+    ++m_imageGeneration;
     updateRulers();
+    if (selectionCleared)
+        emit selectionChanged(false);
+}
+
+quint64 PaintWidget::imageGeneration() const
+{
+    return m_imageGeneration;
+}
+
+bool PaintWidget::isRectSelection(const QPolygon &selection)
+{
+    if (selection.size() < 4)
+        return false;
+    const QRect bounds = selection.boundingRect();
+    if (bounds.isEmpty())
+        return false;
+    // Every point on the bounding-rect perimeter and all four corners
+    // present: a rectangle, whatever order the corners were recorded in
+    // (rotation changes the starting corner). A triangle/diamond lasso or
+    // an ellipse fails this even when it has four points.
+    bool corners[4] = {false, false, false, false};
+    for (const QPoint &pt : selection) {
+        const bool onPerimeter = pt.x() == bounds.left() || pt.x() == bounds.right()
+                              || pt.y() == bounds.top() || pt.y() == bounds.bottom();
+        if (!onPerimeter || !bounds.contains(pt))
+            return false;
+        if (pt == bounds.topLeft())     corners[0] = true;
+        if (pt == bounds.topRight())    corners[1] = true;
+        if (pt == bounds.bottomRight()) corners[2] = true;
+        if (pt == bounds.bottomLeft())  corners[3] = true;
+    }
+    return corners[0] && corners[1] && corners[2] && corners[3];
+}
+
+QPainterPath PaintWidget::selectionClipPath(const QPolygon &selection)
+{
+    QPainterPath path;
+    if (selection.isEmpty())
+        return path;
+    if (isRectSelection(selection)) {
+        // boundingRect() width is right-left+1, so this rect spans
+        // [left, left+width) and includes the right/bottom pixel.
+        path.addRect(QRectF(selection.boundingRect()));
+        return path;
+    }
+    // Non-rectangle: vertices are pixel coordinates, expand each 0.5px
+    // away from the centroid so boundary pixels on the right/bottom are
+    // not clipped in half. Ignore a duplicated closing point.
+    int count = selection.size();
+    if (count > 1 && selection.first() == selection.last())
+        --count;
+    QPointF centroid(0, 0);
+    for (int i = 0; i < count; ++i)
+        centroid += QPointF(selection.at(i));
+    centroid /= count;
+    QPolygonF expanded;
+    expanded.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        const QPointF pt(selection.at(i));
+        QPointF offset = pt - centroid;
+        const double length = qSqrt(offset.x() * offset.x() + offset.y() * offset.y());
+        if (length > 0)
+            offset *= 0.5 / length;
+        expanded << (pt + offset);
+    }
+    path.addPolygon(expanded);
+    path.closeSubpath();
+    return path;
 }
 
 QImage PaintWidget::image() const
@@ -991,7 +1173,7 @@ void PaintWidget::wheelEvent(QWheelEvent *event)
 
 void PaintWidget::onContentChanged()
 {
-
+    ++m_imageGeneration;
     for(int i=historyList.size() - 1; i > historyIndex; i--)
     {
         historyList.removeAt(i);
@@ -1011,8 +1193,11 @@ void PaintWidget::onContentChanged()
 void PaintWidget::revert()
 {
     historyIndex = 0;
-    d->setImage(historyList.at(historyIndex));
+    const bool selectionCleared = d->setImage(historyList.at(historyIndex));
+    ++m_imageGeneration;
     updateRulers();
+    if (selectionCleared)
+        emit selectionChanged(false);
     this->contentChanged();
 }
 
@@ -1021,8 +1206,11 @@ void PaintWidget::undo()
     if(isUndoEnabled())
     {
         historyIndex--;
-        d->setImage(historyList.at(historyIndex));
+        const bool selectionCleared = d->setImage(historyList.at(historyIndex));
+        ++m_imageGeneration;
         updateRulers();
+        if (selectionCleared)
+            emit selectionChanged(false);
         this->contentChanged();
     }
 }
@@ -1032,8 +1220,11 @@ void PaintWidget::redo()
     if(isRedoEnabled())
     {
         historyIndex++;
-        d->setImage(historyList.at(historyIndex));
+        const bool selectionCleared = d->setImage(historyList.at(historyIndex));
+        ++m_imageGeneration;
         updateRulers();
+        if (selectionCleared)
+            emit selectionChanged(false);
         this->contentChanged();
     }
 }

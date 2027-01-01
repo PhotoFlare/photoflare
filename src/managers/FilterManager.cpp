@@ -52,7 +52,9 @@ public:
         // sRGBColorspace. Multi-step filters like charcoal then attempt an
         // internal colorspace conversion that fails with the prebuilt lib.
         // With no profile, GraphicsMagick reads the PNG as plain RGBColorspace.
-        QImage stripped = image;
+        // Convert to sRGB first so wide-gamut images keep their colours
+        // once the profile is stripped below.
+        QImage stripped = image.convertToColorSpace(QColorSpace(QColorSpace::SRgb));
         stripped.setColorSpace(QColorSpace());
 
         if (!stripped.save(&buffer, "PNG"))
@@ -64,18 +66,39 @@ public:
 
     QImage toQtImage(Magick::Image *image)
     {
+        if (!image)
+            return QImage();
+
         Magick::Blob blob;
         image->write(&blob);
 
         QByteArray arr((char *)blob.data(), blob.length());
         QImage img;
-        img.loadFromData(arr);
+        if (!img.loadFromData(arr))
+            return QImage();
 
         return img;
     }
-};
 
-FilterManager* FilterManager::m_instance = nullptr;
+    // Some Magick filters (charcoal, edge, adaptiveThreshold, grayscale
+    // type conversion) drop or invert the alpha channel. Save a copy of
+    // the image beforehand and copy its opacity back afterwards.
+    // Returns nullptr when the source has no alpha to preserve.
+    Magick::Image *saveAlpha(Magick::Image *image, const QImage &original) const
+    {
+        if (!image || !original.hasAlphaChannel())
+            return nullptr;
+        return new Magick::Image(*image);
+    }
+
+    void restoreAlpha(Magick::Image *image, Magick::Image *savedAlpha) const
+    {
+        if (!image || !savedAlpha)
+            return;
+        image->matte(true);
+        image->composite(*savedAlpha, 0, 0, Magick::CopyOpacityCompositeOp);
+    }
+};
 
 FilterManager::~FilterManager()
 {
@@ -84,10 +107,10 @@ FilterManager::~FilterManager()
 
 FilterManager *FilterManager::instance()
 {
-    if (!m_instance)
-        m_instance = new FilterManager;
-
-    return m_instance;
+    // Meyers singleton: thread-safe initialisation (the MP worker calls
+    // this from several threads) and no leaked heap instance.
+    static FilterManager instance;
+    return &instance;
 }
 
 int FilterManager::changeBrightness( int value, int brightness) {
@@ -125,7 +148,7 @@ QImage FilterManager::colorize(const QImage &image, QColor color, double str, bo
     else
     {
         QImage modifiedImage = applyEffectToImage(image, e);
-        return modifiedImage;
+        return modifiedImage.isNull() ? image : modifiedImage;
     }
 }
 
@@ -133,22 +156,27 @@ QImage FilterManager::blurImage(const QImage &image, int radius)
 {
     QGraphicsBlurEffect *e = new QGraphicsBlurEffect;
     e->setBlurRadius(radius);
-    QImage modifiedImage = applyEffectToImage(image, e);
+    // Render with an extent of one radius so the blur halo is not clipped
+    // at the edges, then crop back so the filter does not resize the image.
+    QImage modifiedImage = applyEffectToImage(image, e, radius);
+    if (modifiedImage.size() != image.size())
+        modifiedImage = modifiedImage.copy(radius, radius, image.width(), image.height());
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::setOpacity(const QImage &image, double dV)
 {
     QImage result = image.convertToFormat(QImage::Format_ARGB32);
-    const int newAlpha = qRound(dV * 255);
+    // Scale the existing alpha instead of replacing it, so already
+    // semi-transparent pixels stay proportionally more transparent.
+    const double factor = qBound(0.0, dV, 1.0);
     for (int y = 0; y < result.height(); ++y) {
         QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
         for (int x = 0; x < result.width(); ++x) {
             const QRgb pixel = line[x];
-            if (qAlpha(pixel) > 0) {
-                line[x] = qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), newAlpha);
-            }
+            line[x] = qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel),
+                            qRound(qAlpha(pixel) * factor));
         }
     }
     return result;
@@ -162,40 +190,53 @@ QImage FilterManager::dropShadow(const QImage &image, int radius, int padding, Q
     e->setBlurRadius(radius);
     QImage modifiedImage = applyEffectToImage(image, e, padding);
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::blackwhite(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->type(Magick::BilevelType);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::colourthreshold(const QImage &image)
 {
+    if (image.isNull())
+        return image;
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->adaptiveThreshold(image.width(),image.height());
+    if (!magickImage)
+        return image;
+    QScopedPointer<Magick::Image> savedAlpha(d->saveAlpha(magickImage, image));
+    // A window the size of the whole image makes adaptiveThreshold a
+    // global threshold; use a small local window instead.
+    const int window = qMin(15, qMin(image.width(), image.height()));
+    magickImage->adaptiveThreshold(window, window);
+    d->restoreAlpha(magickImage, savedAlpha.data());
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::oilPaint(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->oilPaint();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::charcoal(const QImage &image)
@@ -205,10 +246,12 @@ QImage FilterManager::charcoal(const QImage &image)
         magickImage = d->fromQtImage(image);
         if (!magickImage)
             return image;
+        QScopedPointer<Magick::Image> savedAlpha(d->saveAlpha(magickImage, image));
         magickImage->charcoal();
+        d->restoreAlpha(magickImage, savedAlpha.data());
         QImage modifiedImage = d->toQtImage(magickImage);
         delete magickImage;
-        return modifiedImage;
+        return modifiedImage.isNull() ? image : modifiedImage;
     } catch (...) {
         delete magickImage;
         return image;
@@ -218,6 +261,8 @@ QImage FilterManager::charcoal(const QImage &image)
 QImage FilterManager::swirl(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->swirl(90);
 
     // Performance testing (filter speed/elapsed time)
@@ -227,40 +272,46 @@ QImage FilterManager::swirl(const QImage &image)
     //qDebug() << timer.elapsed();
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::solarize(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->solarize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::wave(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->wave();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::implode(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->implode(0.5);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::soften(const QImage &image)
@@ -276,34 +327,45 @@ QImage FilterManager::blur(const QImage &image)
 QImage FilterManager::sharpen(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->sharpen(0.1,1.0);
+    if (!magickImage)
+        return image;
+    magickImage->sharpen(0,1.0); // radius 0 = auto-size from sigma
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::reinforce(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->sharpen(0.5,1.0);
+    if (!magickImage)
+        return image;
+    magickImage->sharpen(0,1.5); // radius 0 = auto; larger sigma than sharpen()
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::grayscale(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->modulate(100,0,0);
+    if (!magickImage)
+        return image;
+    QScopedPointer<Magick::Image> savedAlpha(d->saveAlpha(magickImage, image));
+    // Luminance-based grayscale type; modulate(100,0,0) desaturated via
+    // HSL lightness, which is not perceived luminance.
+    magickImage->type(image.hasAlphaChannel() ? Magick::GrayscaleMatteType
+                                              : Magick::GrayscaleType);
+    d->restoreAlpha(magickImage, savedAlpha.data());
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::oldPhoto(const QImage &image)
@@ -337,12 +399,13 @@ QImage FilterManager::hue(const QImage &image, int degrees)
             modifiedImage.setPixelColor(i, j, color);
         }
     }
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::gradient(const QImage &image, QPoint startPoint, QPoint stopPoint, QColor startColor, QColor stopColor)
 {
     QImage surface = QImage(image.size(), QImage::Format_ARGB32_Premultiplied);
+    surface.fill(Qt::transparent);
     QPainter painter(&surface);
     painter.drawImage(0,0,image);
 
@@ -359,181 +422,233 @@ QImage FilterManager::gradient(const QImage &image, QPoint startPoint, QPoint st
 QImage FilterManager::fitImage(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->thumbnail(Magick::Geometry(640,400,0,0,false,false));
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::explode(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->spread(25);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::skew(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->shear(1.5,20.5);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::advFrame(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->raise(Magick::Geometry(15,15,0,0,false,false));
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::normalize(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->normalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::motionBlur(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->motionBlur(55.5,22.5,1.2);
+    if (!magickImage)
+        return image;
+    magickImage->motionBlur(0,10.0,45.0); // radius 0 = auto, sigma 10, 45 degrees
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::simpleFrame(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->frame(15,15,6,6);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::cropToCenter(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->extent(Magick::Geometry(640,400,0,0,false,false),Magick::Color(127,127,127),Magick::StaticGravity);
+    if (!magickImage)
+        return image;
+    magickImage->extent(Magick::Geometry(640,400,0,0,false,false),Magick::ColorRGB(127.0/255.0,127.0/255.0,127.0/255.0),Magick::CenterGravity);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::equalizeColours(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->equalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::monoChromeEdges(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
+    QScopedPointer<Magick::Image> savedAlpha(d->saveAlpha(magickImage, image));
     magickImage->edge(0.1);
+    d->restoreAlpha(magickImage, savedAlpha.data());
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::gaussianNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::GaussianNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::impulseNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::ImpulseNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::laplacianNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::LaplacianNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::poissonNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::PoissonNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::emboss(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->shade(30,30,true);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::trim(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->trim();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::dustreduction(const QImage &image)
 {
+    if (image.isNull())
+        return image;
     const int w = image.width();
     const int h = image.height();
 
@@ -598,6 +713,8 @@ QImage FilterManager::dustreduction(const QImage &image)
         // Filter only the content area; the frame is left completely untouched.
         QImage content = image.copy(contentX, contentY, contentW, contentH);
         Magick::Image *magickImage = d->fromQtImage(content);
+        if (!magickImage)
+            return image;
         magickImage->reduceNoise();
         QImage filteredContent = d->toQtImage(magickImage);
         delete magickImage;
@@ -612,10 +729,13 @@ QImage FilterManager::dustreduction(const QImage &image)
 
     // No frame detected — apply to the whole image.
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->reduceNoise();
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::flipHorz(const QImage &image)
@@ -646,127 +766,173 @@ QImage FilterManager::rotate(const QImage &image, double degrees)
 QImage FilterManager::setBrightness(const QImage &image, int brightness)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->modulate(brightness + 100.0f, 100.0f, 100.0f);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::setSaturation(const QImage &image, int saturation)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->modulate(100.0f, saturation + 100.0f, 100.0f);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::setContrast(const QImage &image, int contrast)
 {
+    // contrast is a signed amount (batch slider is -100..100): 0 is a
+    // no-op, positive increases, negative decreases. Magick::Image::
+    // contrast() takes a bool (sharpen/soften), so repeat it in steps
+    // instead of passing the amount through (a negative value would
+    // wrap/behave as "sharpen" and 0 would soften).
+    if (contrast == 0 || image.isNull())
+        return image;
     Magick::Image *magickImage = d->fromQtImage(image);
-    magickImage->contrast(contrast);
+    if (!magickImage)
+        return image;
+    const int steps = qMin(10, qMax(1, qRound(qAbs(contrast) / 10.0)));
+    for (int i = 0; i < steps; ++i)
+        magickImage->contrast(contrast > 0);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::setGamma(const QImage &image, double gamma)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->gamma(gamma, gamma, gamma);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::outsideFrame(const QImage &image, int width, QColor color)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->borderColor(Magick::ColorRGB(color.redF(), color.greenF(), color.blueF()));
     magickImage->border(Magick::Geometry(width,width));
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return modifiedImage.isNull() ? image
+           : modifiedImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 QImage FilterManager::deSpeckle(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->despeckle();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::negative(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->negate(false);
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::autoLevels(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->equalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::autoContrast(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->normalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
 
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::floodFill(const QImage &image, const QPoint &pos, const QColor &color)
 {
-    //RAII - magickImage will be deleted automatically after func return
-    QScopedPointer<Magick::Image> magickImage( d->fromQtImage(image) );
+    if (image.isNull() || !image.rect().contains(pos))
+        return image;
 
-    //Workaround to make it work on black color. May be it could be done more gracefully
-    bool changeStartColor = (QColor(image.pixel(pos)) == QColor("black")) ? true : false;
+    // Done in Qt rather than Magick floodFillColor: the fill colour's
+    // alpha is applied exactly, pixels outside the region keep their
+    // alpha, and no black-colour workaround is needed. Matching is
+    // exact (the paint bucket has no tolerance), 4-connected.
+    QImage result = image.convertToFormat(QImage::Format_ARGB32);
+    const QRgb target = result.pixel(pos);
+    const QRgb fill = color.rgba();
+    if (target == fill)
+        return result;
 
-    if(changeStartColor)
-        magickImage->opaque(Magick::ColorRGB(0, 0, 0), Magick::ColorRGB(0.01f, 0, 0));
-
-    magickImage->floodFillColor(pos.x(), pos.y(), Magick::ColorRGB(color.redF(), color.greenF(), color.blueF()));
-
-    if(changeStartColor)
-        magickImage->opaque(Magick::ColorRGB(0.01f, 0, 0), Magick::ColorRGB(0, 0, 0));
-
-    return d->toQtImage(magickImage.data());
+    const int w = result.width();
+    const int h = result.height();
+    QVector<QPoint> stack;
+    stack.append(pos);
+    while (!stack.isEmpty()) {
+        const QPoint p = stack.takeLast();
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(p.y()));
+        if (line[p.x()] != target)
+            continue;
+        line[p.x()] = fill;
+        if (p.x() > 0)     stack.append(QPoint(p.x() - 1, p.y()));
+        if (p.x() < w - 1) stack.append(QPoint(p.x() + 1, p.y()));
+        if (p.y() > 0)     stack.append(QPoint(p.x(), p.y() - 1));
+        if (p.y() < h - 1) stack.append(QPoint(p.x(), p.y() + 1));
+    }
+    return result;
 }
 
 QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color)
 {
+    if (image.isNull() || !image.rect().contains(pos))
+        return QPolygon();
+
     //RAII - magickImage will be deleted automatically after func return
     QScopedPointer<Magick::Image> magickImage( d->fromQtImage(image) );
-    QScopedPointer<Magick::Image> magickImage2( d->fromQtImage(image) );
+    if (!magickImage)
+        return QPolygon();
 
     //Workaround to make it work on black color. May be it could be done more gracefully
     bool changeStartColor = (QColor(image.pixel(pos)) == QColor("black")) ? true : false;
@@ -801,17 +967,20 @@ QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int t
         }
     }
 
-    for(int j=magickImage->rows(); j>0; j--)
+    // Reverse scan: start at the last valid row/column. rows()/columns()
+    // are counts, so starting there (and stopping above 0) read one row
+    // and column out of bounds and never visited row/column 0.
+    for(long j=(long)magickImage->rows() - 1; j>=0; j--)
     {
         bool marked = false;
-        for(unsigned int i=magickImage->columns(); i>0; i--)
+        for(long i=(long)magickImage->columns() - 1; i>=0; i--)
         {
-            if((i == magickImage->columns() - 1) && marked)
+            if((i == (long)magickImage->columns() - 1) && marked)
                 marked = false;
 
             if((magickImage->pixelColor(i,j) == Magick::ColorRGB(0, 0, 0) && !marked) || (magickImage->pixelColor(i,j) != Magick::ColorRGB(0, 0, 0) && marked) )
             {
-                polygon<<QPoint(i,j);
+                polygon<<QPoint((int)i,(int)j);
                 break;
             }
         }
@@ -825,47 +994,31 @@ QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int t
 
 QImage FilterManager::floodFillOpacity(const QImage &image, const QColor &color, int tolerance)
 {
-    Magick::Image *magickImage = nullptr;
-    try {
-        magickImage = d->fromQtImage(image);
-        // fromQtImage can fail to encode/decode the blob; don't dereference a null image.
-        if (!magickImage)
-            return image;
+    if (image.isNull())
+        return image;
 
-        Magick::Color targetColor = Magick::ColorRGB(color.redF(), color.greenF(), color.blueF());
-        bool changeStartColor = (targetColor == Magick::ColorRGB(0, 0, 0)) ? true : false;
-        if(targetColor.alpha() == 1.0f) {
-            delete magickImage;
-            return image;
-        }
-
-        magickImage->colorFuzz((double)tolerance / 100.0 * MaxRGBDouble);
-        for(unsigned int j=0; j<magickImage->rows(); j++)
-        {
-            for(unsigned int i=0; i<magickImage->columns(); i++)
-            {
-                Magick::Color color = magickImage->pixelColor(i,j);
-                if(color.alpha() != 1.0f && color == targetColor)
-                {
-                    if(changeStartColor)
-                        magickImage->opaque(Magick::ColorRGB(0, 0, 0), Magick::ColorRGB(0.97f, 0.82f, 0.65f));
-
-                    magickImage->floodFillColor(i, j, targetColor);
-
-                    if(changeStartColor)
-                        magickImage->opaque(Magick::ColorRGB(0.97f, 0.82f, 0.65f), Magick::ColorRGB(0, 0, 0));
-
-                    magickImage->transparent(targetColor);
-                }
+    // Make every pixel whose RGB is within tolerance of the chosen
+    // colour transparent. The previous Magick version seeded a flood
+    // fill from every matching pixel (so the net effect was already
+    // global, not one contiguous region), required an exact colour
+    // match despite setting colorFuzz, and compared alpha against a
+    // value the target colour never has. Matching here ignores the
+    // pixel's alpha, as the seed selection should.
+    QImage result = image.convertToFormat(QImage::Format_ARGB32);
+    const int fuzz = qRound(qBound(0, tolerance, 100) / 100.0 * 255.0);
+    const int tr = color.red(), tg = color.green(), tb = color.blue();
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            const QRgb pixel = line[x];
+            if (qAbs(qRed(pixel) - tr) <= fuzz &&
+                qAbs(qGreen(pixel) - tg) <= fuzz &&
+                qAbs(qBlue(pixel) - tb) <= fuzz) {
+                line[x] = qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), 0);
             }
         }
-        QImage modifiedImage = d->toQtImage(magickImage);
-        delete magickImage;
-        return modifiedImage;
-    } catch (...) {
-        delete magickImage;
-        throw;
     }
+    return result;
 }
 
 QImage FilterManager::pixelate(const QImage &image)
@@ -873,10 +1026,12 @@ QImage FilterManager::pixelate(const QImage &image)
     if (image.isNull())
         return image;
     const int blockSize = 12;
+    // Smooth downscale averages each block; FastTransformation just
+    // sampled one pixel per block. Upscale stays Fast so blocks are sharp.
     QImage small = image.scaled(
         qMax(1, image.width() / blockSize),
         qMax(1, image.height() / blockSize),
-        Qt::IgnoreAspectRatio, Qt::FastTransformation);
+        Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     return small.scaled(image.width(), image.height(),
                         Qt::IgnoreAspectRatio, Qt::FastTransformation);
 }
@@ -919,20 +1074,27 @@ QImage FilterManager::posterize(const QImage &image)
 QImage FilterManager::pixelScatter(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->spread(5);
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 QImage FilterManager::sketch(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
+    QScopedPointer<Magick::Image> savedAlpha(d->saveAlpha(magickImage, image));
     magickImage->edge(1.0);
     magickImage->negate();
+    // negate() also inverts alpha; restore the original opacity.
+    d->restoreAlpha(magickImage, savedAlpha.data());
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
-    return modifiedImage;
+    return modifiedImage.isNull() ? image : modifiedImage;
 }
 
 FilterManager::FilterManager()

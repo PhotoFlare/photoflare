@@ -30,6 +30,8 @@
 #include <QtPrintSupport/QPrinter>
 #include <QtPrintSupport/QPrintDialog>
 #include <QThread>
+#include <QPointer>
+#include <QtMath>
 #include <QMimeData>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -344,7 +346,7 @@ void MainWindow::connectTools()
     QObject::connect(MAGIC_WAND, &MagicWandTool::rightClicked, this, [this]() {
         PaintWidget *widget = getCurrentPaintWidget();
         if (widget && !widget->selection().isEmpty())
-            MOUSE_POINTER->restoreSelection(QPolygon(widget->selection().boundingRect()));
+            MOUSE_POINTER->restoreSelection(widget->selection());
         MOUSE_POINTER->showContextMenu();
     });
 
@@ -408,33 +410,41 @@ void MainWindow::addSettingsWidgets()
 
 */
 
-void MainWindow::applyThreadedFilter(QString filterName, double dV, std::function<void(PaintWidget*)> postProcess)
+void MainWindow::applyThreadedFilter(QString filterName, double dV, std::function<void(PaintWidget*)> postProcess, bool ignoreSelectionMask)
 {
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (!widget)
+        return;
+
     QThread *thread = new QThread();
     FilterWorker *worker = new FilterWorker();
     worker->setFilter(filterName);
-
-    PaintWidget *widget = getCurrentPaintWidget();
-    if(widget)
     worker->setImage(widget->image());
     worker->setDoubleVal(dV);
     worker->setParent(this);
     worker->moveToThread(thread);
 
-    const QImage original = widget ? widget->image() : QImage();
+    const QImage original = widget->image();
+    // The tab may be closed, or the canvas edited, while the worker runs:
+    // guard the widget with QPointer and discard a stale result whose
+    // generation no longer matches instead of overwriting newer edits.
+    const QPointer<PaintWidget> guard(widget);
+    const quint64 generation = widget->imageGeneration();
     // Disable canvas editing while filters in progress. Re-enable when finished.
-    if (widget)
-        widget->setEnabled(false);
+    widget->setEnabled(false);
     connect(thread, SIGNAL(started()), worker, SLOT(process()));
     connect(worker, &FilterWorker::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget, postProcess, original](QImage image) {
-        if (widget) {
-            applyFilteredImage(widget, original, image);
-            if (postProcess)
-                postProcess(widget);
-            widget->setEnabled(true);
+    connect(worker, &FilterWorker::filterProcessFinished, this,
+            [this, guard, generation, postProcess, original, ignoreSelectionMask](QImage image) {
+        if (guard) {
+            if (guard->imageGeneration() == generation) {
+                applyFilteredImage(guard.data(), original, image, ignoreSelectionMask);
+                if (postProcess)
+                    postProcess(guard.data());
+            }
+            guard->setEnabled(true);
         }
         batchLbl->setText(tr("Ready"));
     });
@@ -445,29 +455,33 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
 
 void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
 {
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (!widget)
+        return;
+
     QThread *thread = new QThread();
     FilterWorkerMP *worker = new FilterWorkerMP();
     worker->setFilter(filterName);
-
-    PaintWidget *widget = getCurrentPaintWidget();
-    if(widget)
     worker->setImage(widget->image());
     worker->setDoubleVal(dV);
     worker->setParent(this);
     worker->moveToThread(thread);
 
-    const QImage original = widget ? widget->image() : QImage();
+    const QImage original = widget->image();
+    const QPointer<PaintWidget> guard(widget);
+    const quint64 generation = widget->imageGeneration();
     // Disable canvas editing while filters in progress. Re-enable when finished.
-    if (widget)
-        widget->setEnabled(false);
+    widget->setEnabled(false);
     connect(thread, SIGNAL(started()), worker, SLOT(process()));
     connect(worker, &FilterWorkerMP::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget, original](QImage image) {
-        if (widget) {
-            applyFilteredImage(widget, original, image);
-            widget->setEnabled(true);
+    connect(worker, &FilterWorkerMP::filterProcessFinished, this,
+            [this, guard, generation, original](QImage image) {
+        if (guard) {
+            if (guard->imageGeneration() == generation)
+                applyFilteredImage(guard.data(), original, image);
+            guard->setEnabled(true);
         }
         batchLbl->setText(tr("Ready"));
     });
@@ -640,15 +654,20 @@ void MainWindow::showFilterDialog(IFilterPlugin* plugin)
     w->setEnabled(false);
     batchLbl->setText(tr("Working..."));
 
+    const QPointer<PaintWidget> guard(w);
+    const quint64 generation = w->imageGeneration();
     QThread *thread = new QThread(this);
     PluginFilterWorker *worker = new PluginFilterWorker(plugin, original, params);
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &PluginFilterWorker::process);
     connect(worker, &PluginFilterWorker::filterProcessFinished,
-            this, [this, w, original](QImage image) {
-        applyFilteredImage(w, original, image);
-        w->setEnabled(true);
+            this, [this, guard, generation, original](QImage image) {
+        if (guard) {
+            if (guard->imageGeneration() == generation)
+                applyFilteredImage(guard.data(), original, image);
+            guard->setEnabled(true);
+        }
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &PluginFilterWorker::filterProcessFinished,
@@ -685,23 +704,41 @@ QVariantMap MainWindow::collectParams(IFilterPlugin* plugin,
 
 */
 
-void MainWindow::applyFilteredImage(PaintWidget *widget, const QImage &original, const QImage &filtered)
+void MainWindow::clearSelection(PaintWidget *widget)
 {
+    if (widget)
+        widget->onSelectionChanged(QPolygon());
+    MOUSE_POINTER->restoreSelection(QPolygon());
+}
+
+void MainWindow::applyFilteredImage(PaintWidget *widget, const QImage &original, const QImage &filtered, bool ignoreSelectionMask)
+{
+    if (!widget || filtered.isNull())
+        return;
     // If the result has the same dimensions and a selection is active, only
-    // apply the filtered pixels inside the selection; leave the rest unchanged.
+    // apply the filtered pixels inside the selection; leave the rest
+    // unchanged. Geometric transforms pass ignoreSelectionMask because the
+    // whole image moved relative to the old selection coordinates.
     const QPolygon sel = widget->selection();
-    if (!sel.isEmpty() && filtered.size() == original.size()) {
-        QPainterPath inside;
-        inside.addPolygon(sel);
-        inside.closeSubpath();
+    if (!ignoreSelectionMask && !sel.isEmpty() && !original.isNull()
+            && filtered.size() == original.size()) {
         QImage result = original;
         QPainter p(&result);
+        if (!p.isActive())
+            return;
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.setClipPath(inside);
+        p.setClipPath(PaintWidget::selectionClipPath(sel));
         p.drawImage(0, 0, filtered);
+        p.end();
         widget->setImage(result);
     } else {
         widget->setImage(filtered);
+        if (filtered.size() != original.size()) {
+            // setImage() already cleared the widget selection on the size
+            // change; keep the PointerTool copy in sync. A postProcess
+            // (rotate) may immediately restore a transformed selection.
+            MOUSE_POINTER->restoreSelection(QPolygon());
+        }
     }
 }
 
@@ -786,7 +823,9 @@ void MainWindow::on_actionOpen_triggered()
             previewLabel->setText(QObject::tr("No Preview"));
             return;
         }
-        QPixmap pixmap(path);
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QPixmap pixmap = QPixmap::fromImage(reader.read());
         if (!pixmap.isNull()) {
             previewLabel->setPixmap(
                 pixmap.scaled(previewLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -901,6 +940,7 @@ void MainWindow::on_actionRevert_triggered()
     if (widget)
     {
         widget->revert();
+        MOUSE_POINTER->restoreSelection(widget->selection());
     }
 }
 
@@ -1216,6 +1256,7 @@ void MainWindow::on_actionUndo_triggered()
     if (widget)
     {
         widget->undo();
+        MOUSE_POINTER->restoreSelection(widget->selection());
         updateStatusArea(widget->image().width(),widget->image().height());
     }
 }
@@ -1226,6 +1267,7 @@ void MainWindow::on_actionRedo_triggered()
     if (widget)
     {
         widget->redo();
+        MOUSE_POINTER->restoreSelection(widget->selection());
         updateStatusArea(widget->image().width(),widget->image().height());
     }
 }
@@ -1240,15 +1282,20 @@ void MainWindow::onCopy()
         if (sel.isEmpty()) {
             clipboard->setImage(widget->image());
         } else {
-            const QRect boundRect = sel.boundingRect();
+            const QRect boundRect = widget->image().rect().intersected(sel.boundingRect());
+            if (boundRect.isEmpty())
+                return;
             QImage src = widget->image().copy(boundRect);
-            if (sel.size() > 4) {
+            // Mask by shape, not point count: a triangle/diamond lasso has
+            // four or fewer points but is not a rectangle.
+            if (!PaintWidget::isRectSelection(sel)) {
                 QImage masked(src.size(), QImage::Format_ARGB32_Premultiplied);
                 masked.fill(Qt::transparent);
                 QPainter p(&masked);
-                QPainterPath path;
-                path.addPolygon(QPolygon(sel).translated(-boundRect.topLeft()));
-                p.setClipPath(path);
+                if (!p.isActive())
+                    return;
+                p.setClipPath(PaintWidget::selectionClipPath(
+                    QPolygon(sel).translated(-boundRect.topLeft())));
                 p.drawImage(0, 0, src);
                 p.end();
                 clipboard->setImage(masked);
@@ -1283,7 +1330,11 @@ void MainWindow::onPaste()
                 const QString fileName = prepareFile(url.toLocalFile());
                 if (!fileName.isEmpty())
                 {
-                    QImage image(fileName);
+                    QImageReader reader(fileName);
+                    reader.setAutoTransform(true);
+                    QImage image = reader.read();
+                    if (image.isNull())
+                        image = QImage(fileName);
                     if (!image.isNull())
                     {
                         on_toolButtonPointer_clicked();
@@ -1410,15 +1461,35 @@ void MainWindow::on_actionDuplicate_triggered()
 void MainWindow::on_actionFlip_Horizontal_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    applyThreadedFilter("flipHorz");
+    if (!widget)
+        return;
+    const QSize size = widget->image().size();
+    const QPolygon sel = widget->selection();
+    applyThreadedFilter("flipHorz", 0.0, [size, sel](PaintWidget *w) {
+        QPolygon transformed;
+        transformed.reserve(sel.size());
+        for (const QPoint &pt : sel)
+            transformed << QPoint(size.width() - 1 - pt.x(), pt.y());
+        w->onSelectionChanged(transformed);
+        MOUSE_POINTER->restoreSelection(transformed);
+    }, true);
 }
 
 void MainWindow::on_actionFlip_Vertical_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    applyThreadedFilter("flipVert");
+    if (!widget)
+        return;
+    const QSize size = widget->image().size();
+    const QPolygon sel = widget->selection();
+    applyThreadedFilter("flipVert", 0.0, [size, sel](PaintWidget *w) {
+        QPolygon transformed;
+        transformed.reserve(sel.size());
+        for (const QPoint &pt : sel)
+            transformed << QPoint(pt.x(), size.height() - 1 - pt.y());
+        w->onSelectionChanged(transformed);
+        MOUSE_POINTER->restoreSelection(transformed);
+    }, true);
 }
 
 void MainWindow::on_actionRotate_CCW_triggered()
@@ -1430,15 +1501,17 @@ void MainWindow::on_actionRotate_CCW_triggered()
     const QSize size = widget->image().size();
     const QPolygon sel = widget->selection();
     applyThreadedFilter("rotateCCW", 0.0, [size, sel](PaintWidget *w) {
-        if (sel.isEmpty())
+        if (sel.isEmpty()) {
+            MOUSE_POINTER->restoreSelection(QPolygon());
             return;
+        }
         QPolygon transformed;
         transformed.reserve(sel.size());
         for (const QPoint &pt : sel)
             transformed << QPoint(pt.y(), size.width() - 1 - pt.x());
         w->onSelectionChanged(transformed);
         MOUSE_POINTER->restoreSelection(transformed);
-    });
+    }, true);
 }
 
 void MainWindow::on_actionRotate_CW_triggered()
@@ -1450,15 +1523,17 @@ void MainWindow::on_actionRotate_CW_triggered()
     const QSize size = widget->image().size();
     const QPolygon sel = widget->selection();
     applyThreadedFilter("rotateCW", 0.0, [size, sel](PaintWidget *w) {
-        if (sel.isEmpty())
+        if (sel.isEmpty()) {
+            MOUSE_POINTER->restoreSelection(QPolygon());
             return;
+        }
         QPolygon transformed;
         transformed.reserve(sel.size());
         for (const QPoint &pt : sel)
             transformed << QPoint(size.height() - 1 - pt.y(), pt.x());
         w->onSelectionChanged(transformed);
         MOUSE_POINTER->restoreSelection(transformed);
-    });
+    }, true);
 }
 
 void MainWindow::on_actionFree_Rotate_triggered()
@@ -1471,10 +1546,9 @@ void MainWindow::on_actionFree_Rotate_triggered()
                                                tr("Degrees:"), 1.00, 0.0, 360.00, 0, &ok, Qt::WindowFlags(), 1.0);
         if(ok)
         {
-            applyThreadedFilter("rotate", d, [](PaintWidget *w) {
-                w->onSelectionChanged(QPolygon());
-                MOUSE_POINTER->restoreSelection(QPolygon());
-            });
+            applyThreadedFilter("rotate", d, [this](PaintWidget *w) {
+                clearSelection(w);
+            }, true);
         }
     }
 }
@@ -1491,8 +1565,14 @@ void MainWindow::on_actionImage_Size_triggered()
     dialog.setImageSize(widget->image().size());
     if (dialog.exec() == QDialog::Accepted)
     {
-        widget->setImage(widget->image().scaled(dialog.newImageSize()));
-        updateStatusArea(dialog.newImageSize().width(),dialog.newImageSize().height());
+        const QSize newSize = dialog.newImageSize();
+        if (newSize.isEmpty())
+            return;
+        widget->setImage(widget->image().scaled(newSize, Qt::IgnoreAspectRatio,
+                                                Qt::SmoothTransformation));
+        // Selection coordinates referred to the old dimensions.
+        clearSelection(widget);
+        updateStatusArea(widget->image().width(), widget->image().height());
     }
 }
 
@@ -1508,38 +1588,48 @@ void MainWindow::on_actionCanvas_Size_triggered()
     dialog.setImageSize(widget->image().size());
     if (dialog.exec())
     {
+        if (dialog.newImageSize().isEmpty())
+            return;
         QImage canvas (dialog.newImageSize(), QImage::Format_ARGB32_Premultiplied);
         canvas.fill(dialog.backgroundColor());
-        PaintWidget *widget = getCurrentPaintWidget();
         QPoint pos;
-        if (widget)
         {
+            // Floor, not truncation toward zero: centering an image larger
+            // than the canvas gives a negative offset, where -3/2 must be
+            // -2, not -1.
+            const auto centerOffset = [](int canvasSize, int imageSize) {
+                return qFloor((canvasSize - imageSize) / 2.0);
+            };
+            const int centerX = centerOffset(canvas.width(), widget->image().width());
+            const int centerY = centerOffset(canvas.height(), widget->image().height());
             QPainter painter(&canvas);
+            if (!painter.isActive())
+                return;
             switch(dialog.imagePosition())
             {
                 case LeftTop:
                     pos = QPoint(0,0);
                     break;
                 case CenterTop:
-                    pos = QPoint(canvas.width()/2 - widget->image().width()/2, 0);
+                    pos = QPoint(centerX, 0);
                     break;
                 case RightTop:
                     pos = QPoint(canvas.width() - widget->image().width(), 0);
                     break;
                 case LeftCenter:
-                    pos = QPoint(0, canvas.height()/2 - widget->image().height()/2);
+                    pos = QPoint(0, centerY);
                     break;
                 case CenterCenter:
-                    pos = QPoint(canvas.width()/2 - widget->image().width()/2, canvas.height()/2 - widget->image().height()/2);
+                    pos = QPoint(centerX, centerY);
                     break;
                 case RightCenter:
-                    pos = QPoint(canvas.width() - widget->image().width(), canvas.height()/2 - widget->image().height()/2);
+                    pos = QPoint(canvas.width() - widget->image().width(), centerY);
                     break;
                 case LeftBottom:
                     pos = QPoint(0, canvas.height() - widget->image().height());
                     break;
                 case CenterBottom:
-                    pos = QPoint(canvas.width()/2 - widget->image().width()/2, canvas.height() - widget->image().height());
+                    pos = QPoint(centerX, canvas.height() - widget->image().height());
                     break;
                 case RightBottom:
                     pos = QPoint(canvas.width() - widget->image().width(), canvas.height() - widget->image().height());
@@ -1548,6 +1638,8 @@ void MainWindow::on_actionCanvas_Size_triggered()
             painter.drawImage(pos, widget->image());
             painter.end();
             widget->setImage(canvas);
+            // The image origin may have shifted inside the new canvas.
+            clearSelection(widget);
         }
     }
 }
@@ -1556,7 +1648,9 @@ void MainWindow::on_actionAutomatic_Crop_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
-        applyThreadedFilter("trim");
+        applyThreadedFilter("trim", 0.0, [this](PaintWidget *w) {
+            clearSelection(w);
+        }, true);
 }
 
 void MainWindow::on_actionOutside_frame_triggered()
@@ -1567,7 +1661,11 @@ void MainWindow::on_actionOutside_frame_triggered()
         OuterFrameDialog dialog(this);
         if (dialog.exec() == QDialog::Accepted)
         {
-            widget->setImage(FilterManager::instance()->outsideFrame(widget->image(),dialog.width(),dialog.color()));
+            const QImage framed = FilterManager::instance()->outsideFrame(widget->image(),dialog.width(),dialog.color());
+            if (!framed.isNull()) {
+                widget->setImage(framed);
+                clearSelection(widget);
+            }
         }
     }
 }
@@ -1580,7 +1678,11 @@ void MainWindow::on_actionOutside_drop_shadow_triggered()
         dropshadowDialog dialog(this);
         if (dialog.exec() == QDialog::Accepted)
         {
-            widget->setImage(FilterManager::instance()->dropShadow(widget->image(),dialog.radius(),dialog.padding(),dialog.color(),dialog.offsetx(),dialog.offsety()));
+            const QImage shadowed = FilterManager::instance()->dropShadow(widget->image(),dialog.radius(),dialog.padding(),dialog.color(),dialog.offsetx(),dialog.offsety());
+            if (!shadowed.isNull()) {
+                widget->setImage(shadowed);
+                clearSelection(widget);
+            }
             dialog.on_buttonBox_accepted();
         }
     }
@@ -1714,6 +1816,9 @@ void MainWindow::on_actionSelect_all_triggered()
     if (widget)
     {
         widget->selectAll();
+        // Crop/fill/stroke read the PointerTool copy; keep it in sync or
+        // they would act on whatever stale selection it still holds.
+        MOUSE_POINTER->restoreSelection(widget->selection());
     }
 }
 
@@ -2076,21 +2181,27 @@ void MainWindow::on_actionCrop_To_Center_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
-    applyThreadedFilter("cropToCenter");
+    applyThreadedFilter("cropToCenter", 0.0, [this](PaintWidget *w) {
+        clearSelection(w);
+    }, true);
 }
 
 void MainWindow::on_actionAdd_Simple_Frame_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
-    applyThreadedFilter("simpleFrame");
+    applyThreadedFilter("simpleFrame", 0.0, [this](PaintWidget *w) {
+        clearSelection(w);
+    }, true);
 }
 
 void MainWindow::on_action3D_frame_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
-    applyThreadedFilter("advFrame");
+    applyThreadedFilter("advFrame", 0.0, [this](PaintWidget *w) {
+        clearSelection(w);
+    }, true);
 }
 
 void MainWindow::on_actionEmboss_triggered()
@@ -2693,14 +2804,36 @@ void MainWindow::on_toolButtonPointer_clicked()
     }
 }
 
+namespace {
+// The PointerTool only knows the selection shape it created itself. For a
+// SelectAll/MagicWand selection it holds just the bounding box, so when
+// the widget selection is a non-rectangle with the same bounds, its shape
+// is the mask to use.
+QPolygon effectiveMask(PaintWidget *widget, const QRect &rect, const QPolygon &maskPoly)
+{
+    const QPolygon sel = widget->selection();
+    if (!sel.isEmpty() && !PaintWidget::isRectSelection(sel)
+            && sel.boundingRect() == rect.normalized())
+        return sel;
+    return maskPoly;
+}
+} // namespace
+
 void MainWindow::on_actionCrop_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    {
-        MOUSE_POINTER->onCrop();
-        widget->onSelectionChanged(QPolygon());
-    }
+    if (!widget)
+        return;
+    // Act on the widget selection (SelectAll/MagicWand never reached the
+    // PointerTool), syncing the PointerTool copy before and after.
+    const QPolygon sel = widget->selection();
+    if (sel.isEmpty()
+            || widget->image().rect().intersected(sel.boundingRect()).isEmpty())
+        return;
+    MOUSE_POINTER->restoreSelection(sel);
+    onCrop(sel.boundingRect(),
+           PaintWidget::isRectSelection(sel) ? QPolygon() : sel);
+    clearSelection(widget);
 }
 
 void MainWindow::onCrop(const QRect& rect, const QPolygon& maskPoly)
@@ -2708,15 +2841,19 @@ void MainWindow::onCrop(const QRect& rect, const QPolygon& maskPoly)
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        QRect crop = widget->image().rect().intersected(rect);
+        const QRect crop = widget->image().rect().intersected(rect.normalized());
+        if (crop.isEmpty())
+            return; // selection entirely outside the image: no-op
+        const QPolygon mask = effectiveMask(widget, rect, maskPoly);
         QImage result = widget->image().copy(crop);
-        if (!maskPoly.isEmpty()) {
+        if (!mask.isEmpty() && !PaintWidget::isRectSelection(mask)) {
             QImage masked(result.size(), QImage::Format_ARGB32_Premultiplied);
             masked.fill(Qt::transparent);
             QPainter p(&masked);
-            QPainterPath path;
-            path.addPolygon(QPolygon(maskPoly).translated(-crop.topLeft()));
-            p.setClipPath(path);
+            if (!p.isActive())
+                return;
+            p.setClipPath(PaintWidget::selectionClipPath(
+                QPolygon(mask).translated(-crop.topLeft())));
             p.drawImage(0, 0, result);
             p.end();
             result = masked;
@@ -2729,11 +2866,17 @@ void MainWindow::onCrop(const QRect& rect, const QPolygon& maskPoly)
 void MainWindow::on_actionFill_Rect_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    {
-        MOUSE_POINTER->onFillRect();
-        widget->onSelectionChanged(QPolygon());
-    }
+    if (!widget)
+        return;
+    const QPolygon sel = widget->selection();
+    if (sel.isEmpty()
+            || widget->image().rect().intersected(sel.boundingRect()).isEmpty())
+        return;
+    MOUSE_POINTER->restoreSelection(sel);
+    // PointerTool's fill colour tracks the primary colour.
+    onFillRect(sel.boundingRect(), ui->colorBoxWidget->primaryColor(),
+               PaintWidget::isRectSelection(sel) ? QPolygon() : sel);
+    clearSelection(widget);
 }
 
 void MainWindow::onFillRect(const QRect& rect, const QColor& fillColor, const QPolygon& maskPoly)
@@ -2741,19 +2884,19 @@ void MainWindow::onFillRect(const QRect& rect, const QColor& fillColor, const QP
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        QPainter painter;
         QImage tmpImage = widget->image();
+        const QRect fillRect = tmpImage.rect().intersected(rect.normalized());
+        if (fillRect.isEmpty())
+            return;
+        const QPolygon mask = effectiveMask(widget, rect, maskPoly);
+        QPainter painter;
         if (!painter.begin(&tmpImage))
         {
             qWarning("Failed to begin QPainter");
             return;
         }
-        QRect fillRect = tmpImage.rect().intersected(rect);
-        if (!maskPoly.isEmpty()) {
-            QPainterPath path;
-            path.addPolygon(maskPoly);
-            painter.setClipPath(path);
-        }
+        if (!mask.isEmpty() && !PaintWidget::isRectSelection(mask))
+            painter.setClipPath(PaintWidget::selectionClipPath(mask));
         painter.fillRect(fillRect, fillColor);
         painter.end();
         widget->setImage(tmpImage);
@@ -2763,11 +2906,17 @@ void MainWindow::onFillRect(const QRect& rect, const QColor& fillColor, const QP
 void MainWindow::on_actionStroke_and_fill_triggered()
 {
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-    {
-        MOUSE_POINTER->onStrokeRect();
-        widget->onSelectionChanged(QPolygon());
-    }
+    if (!widget)
+        return;
+    const QPolygon sel = widget->selection();
+    if (sel.isEmpty()
+            || widget->image().rect().intersected(sel.boundingRect()).isEmpty())
+        return;
+    MOUSE_POINTER->restoreSelection(sel);
+    onStrokeRect(sel.boundingRect(), ui->colorBoxWidget->primaryColor(),
+                 m_ptSettingsWidget->strokeWidth(),
+                 PaintWidget::isRectSelection(sel) ? QPolygon() : sel);
+    clearSelection(widget);
 }
 
 void MainWindow::onStrokeRect(const QRect& rect, const QColor& fillColor, const int& strokeWidth, const QPolygon& maskPoly)
@@ -2775,19 +2924,27 @@ void MainWindow::onStrokeRect(const QRect& rect, const QColor& fillColor, const 
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        QPainter painter;
         QImage tmpImage = widget->image();
+        const QRect fillRect = tmpImage.rect().intersected(rect.normalized());
+        if (fillRect.isEmpty())
+            return;
+        const QPolygon mask = effectiveMask(widget, rect, maskPoly);
+        QPainter painter;
         if (!painter.begin(&tmpImage))
         {
             qWarning("Failed to begin QPainter");
             return;
         }
-        QRect fillRect = tmpImage.rect().intersected(rect);
         QPainterPath path;
-        if (!maskPoly.isEmpty()) {
-            path.addPolygon(maskPoly);
+        if (!mask.isEmpty() && !PaintWidget::isRectSelection(mask)) {
+            // Stroke the boundary itself; no clip expansion here.
+            path.addPolygon(mask);
+            path.closeSubpath();
         } else {
-            path.addRect(fillRect);
+            // Stroke the pixel-edge rect so the right/bottom border is not
+            // drawn through the centre of the last column/row.
+            const QRect bounds = rect.normalized();
+            path.addRect(QRectF(bounds));
         }
         QPen strokePen(fillColor, strokeWidth);
         painter.strokePath(path, strokePen);
@@ -2858,8 +3015,13 @@ void MainWindow::on_toolButtonWand_clicked()
 void MainWindow::onSelectPrimaryColor(const QPoint& pos, int tolerance, bool color)
 {
     PaintWidget *widget = getCurrentPaintWidget();
-    if (widget)
-        MAGIC_WAND->setSelection(FilterManager::instance()->selectArea(widget->image(), pos, tolerance, color));
+    if (widget) {
+        const QPolygon sel = FilterManager::instance()->selectArea(widget->image(), pos, tolerance, color);
+        MAGIC_WAND->setSelection(sel);
+        // Keep the PointerTool copy in sync so crop/fill/stroke (including
+        // its right-click menu) act on the wand selection, not a stale one.
+        MOUSE_POINTER->restoreSelection(sel);
+    }
 }
 
 void MainWindow::on_toolButtonLine_clicked()
@@ -2901,20 +3063,27 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     worker->setColor(color);
     worker->moveToThread(thread);
 
+    const QPointer<PaintWidget> guard(widget);
+    const quint64 generation = widget->imageGeneration();
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget, snapshot, sel](QImage filled) {
-        if (!sel.isEmpty()) {
-            QPainterPath inside;
-            inside.addPolygon(sel);
-            inside.closeSubpath();
-            QImage result = snapshot;
-            QPainter p(&result);
-            p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.setClipPath(inside);
-            p.drawImage(0, 0, filled);
-            filled = result;
+    connect(worker, &FloodFillWorker::finished, this,
+            [this, guard, generation, snapshot, sel](QImage filled) {
+        // Discard if the tab closed or the canvas changed meanwhile; the
+        // filled snapshot would otherwise overwrite the newer edits.
+        if (guard && !filled.isNull() && guard->imageGeneration() == generation) {
+            if (!sel.isEmpty()) {
+                QImage result = snapshot;
+                QPainter p(&result);
+                if (p.isActive()) {
+                    p.setCompositionMode(QPainter::CompositionMode_Source);
+                    p.setClipPath(PaintWidget::selectionClipPath(sel));
+                    p.drawImage(0, 0, filled);
+                    p.end();
+                    filled = result;
+                }
+            }
+            guard->setImage(filled);
         }
-        widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
@@ -2942,20 +3111,27 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     worker->setColor(color);
     worker->moveToThread(thread);
 
+    const QPointer<PaintWidget> guard(widget);
+    const quint64 generation = widget->imageGeneration();
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget, snapshot, sel](QImage filled) {
-        if (!sel.isEmpty()) {
-            QPainterPath inside;
-            inside.addPolygon(sel);
-            inside.closeSubpath();
-            QImage result = snapshot;
-            QPainter p(&result);
-            p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.setClipPath(inside);
-            p.drawImage(0, 0, filled);
-            filled = result;
+    connect(worker, &FloodFillWorker::finished, this,
+            [this, guard, generation, snapshot, sel](QImage filled) {
+        // Discard if the tab closed or the canvas changed meanwhile; the
+        // filled snapshot would otherwise overwrite the newer edits.
+        if (guard && !filled.isNull() && guard->imageGeneration() == generation) {
+            if (!sel.isEmpty()) {
+                QImage result = snapshot;
+                QPainter p(&result);
+                if (p.isActive()) {
+                    p.setCompositionMode(QPainter::CompositionMode_Source);
+                    p.setClipPath(PaintWidget::selectionClipPath(sel));
+                    p.drawImage(0, 0, filled);
+                    p.end();
+                    filled = result;
+                }
+            }
+            guard->setImage(filled);
         }
-        widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
@@ -3332,14 +3508,18 @@ void MainWindow::addChildWindow(PaintWidget *widget)
     mdiSubWindow->installEventFilter(this);
     mdiSubWindow->show();
 
-    connect(widget, &PaintWidget::contentChanged, [widget, mdiSubWindow, title, this] () {
-        if (!mdiSubWindow->isWindowModified())
-            mdiSubWindow->setWindowModified(true);
+    const QPointer<PaintWidget> widgetGuard(widget);
+    const QPointer<QMdiSubWindow> subWindowGuard(mdiSubWindow);
+    connect(widget, &PaintWidget::contentChanged, [widgetGuard, subWindowGuard, this] () {
+        if (!widgetGuard || !subWindowGuard)
+            return;
+        if (!subWindowGuard->isWindowModified())
+            subWindowGuard->setWindowModified(true);
 
-        ui->actionSave->setEnabled(widget->isUndoEnabled());
+        ui->actionSave->setEnabled(widgetGuard->isUndoEnabled());
 
-        ui->actionUndo->setEnabled(widget->isUndoEnabled());
-        ui->actionRedo->setEnabled(widget->isRedoEnabled());
+        ui->actionUndo->setEnabled(widgetGuard->isUndoEnabled());
+        ui->actionRedo->setEnabled(widgetGuard->isRedoEnabled());
     });
     refreshTools();
 }
