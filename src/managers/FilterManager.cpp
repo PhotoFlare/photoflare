@@ -68,6 +68,9 @@ public:
 
     QImage toQtImage(Magick::Image *image)
     {
+        if (!image)
+            return QImage();
+
         Magick::Blob blob;
         image->write(&blob);
 
@@ -172,6 +175,8 @@ QImage FilterManager::dropShadow(const QImage &image, int radius, int padding, Q
 QImage FilterManager::blackwhite(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->type(Magick::BilevelType);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -183,6 +188,8 @@ QImage FilterManager::blackwhite(const QImage &image)
 QImage FilterManager::colourthreshold(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->adaptiveThreshold(image.width(),image.height());
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -194,6 +201,8 @@ QImage FilterManager::colourthreshold(const QImage &image)
 QImage FilterManager::oilPaint(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->oilPaint();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -222,6 +231,8 @@ QImage FilterManager::charcoal(const QImage &image)
 QImage FilterManager::swirl(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->swirl(90);
 
     // Performance testing (filter speed/elapsed time)
@@ -237,6 +248,8 @@ QImage FilterManager::swirl(const QImage &image)
 QImage FilterManager::solarize(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->solarize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -248,6 +261,8 @@ QImage FilterManager::solarize(const QImage &image)
 QImage FilterManager::wave(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->wave();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -259,6 +274,8 @@ QImage FilterManager::wave(const QImage &image)
 QImage FilterManager::implode(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->implode(0.5);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -280,6 +297,8 @@ QImage FilterManager::blur(const QImage &image)
 QImage FilterManager::sharpen(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->sharpen(0.1,1.0);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -291,6 +310,8 @@ QImage FilterManager::sharpen(const QImage &image)
 QImage FilterManager::reinforce(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->sharpen(0.5,1.0);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -302,6 +323,8 @@ QImage FilterManager::reinforce(const QImage &image)
 QImage FilterManager::grayscale(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->modulate(100,0,0);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -363,6 +386,8 @@ QImage FilterManager::gradient(const QImage &image, QPoint startPoint, QPoint st
 QImage FilterManager::fitImage(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->thumbnail(Magick::Geometry(640,400,0,0,false,false));
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -374,6 +399,8 @@ QImage FilterManager::fitImage(const QImage &image)
 QImage FilterManager::explode(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->spread(25);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -385,6 +412,8 @@ QImage FilterManager::explode(const QImage &image)
 QImage FilterManager::skew(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->shear(1.5,20.5);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -396,6 +425,8 @@ QImage FilterManager::skew(const QImage &image)
 QImage FilterManager::advFrame(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->raise(Magick::Geometry(15,15,0,0,false,false));
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -407,6 +438,8 @@ QImage FilterManager::advFrame(const QImage &image)
 QImage FilterManager::normalize(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->normalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -418,6 +451,8 @@ QImage FilterManager::normalize(const QImage &image)
 QImage FilterManager::motionBlur(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->motionBlur(55.5,22.5,1.2);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -429,6 +464,8 @@ QImage FilterManager::motionBlur(const QImage &image)
 QImage FilterManager::simpleFrame(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->frame(15,15,6,6);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -440,6 +477,8 @@ QImage FilterManager::simpleFrame(const QImage &image)
 QImage FilterManager::cropToCenter(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->extent(Magick::Geometry(640,400,0,0,false,false),Magick::Color(127,127,127),Magick::StaticGravity);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -451,6 +490,8 @@ QImage FilterManager::cropToCenter(const QImage &image)
 QImage FilterManager::equalizeColours(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->equalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -462,6 +503,8 @@ QImage FilterManager::equalizeColours(const QImage &image)
 QImage FilterManager::monoChromeEdges(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->edge(0.1);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -473,6 +516,8 @@ QImage FilterManager::monoChromeEdges(const QImage &image)
 QImage FilterManager::gaussianNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::GaussianNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -484,6 +529,8 @@ QImage FilterManager::gaussianNoise(const QImage &image)
 QImage FilterManager::impulseNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::ImpulseNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -495,6 +542,8 @@ QImage FilterManager::impulseNoise(const QImage &image)
 QImage FilterManager::laplacianNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::LaplacianNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -506,6 +555,8 @@ QImage FilterManager::laplacianNoise(const QImage &image)
 QImage FilterManager::poissonNoise(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->addNoise(Magick::PoissonNoise);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -517,6 +568,8 @@ QImage FilterManager::poissonNoise(const QImage &image)
 QImage FilterManager::emboss(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->shade(30,30,true);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -528,6 +581,8 @@ QImage FilterManager::emboss(const QImage &image)
 QImage FilterManager::trim(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->trim();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -602,6 +657,8 @@ QImage FilterManager::dustreduction(const QImage &image)
         // Filter only the content area; the frame is left completely untouched.
         QImage content = image.copy(contentX, contentY, contentW, contentH);
         Magick::Image *magickImage = d->fromQtImage(content);
+        if (!magickImage)
+            return image;
         magickImage->reduceNoise();
         QImage filteredContent = d->toQtImage(magickImage);
         delete magickImage;
@@ -616,6 +673,8 @@ QImage FilterManager::dustreduction(const QImage &image)
 
     // No frame detected — apply to the whole image.
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->reduceNoise();
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
@@ -650,6 +709,8 @@ QImage FilterManager::rotate(const QImage &image, double degrees)
 QImage FilterManager::setBrightness(const QImage &image, int brightness)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->modulate(brightness + 100.0f, 100.0f, 100.0f);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -661,6 +722,8 @@ QImage FilterManager::setBrightness(const QImage &image, int brightness)
 QImage FilterManager::setSaturation(const QImage &image, int saturation)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->modulate(100.0f, saturation + 100.0f, 100.0f);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -672,6 +735,8 @@ QImage FilterManager::setSaturation(const QImage &image, int saturation)
 QImage FilterManager::setContrast(const QImage &image, int contrast)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->contrast(contrast);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -683,6 +748,8 @@ QImage FilterManager::setContrast(const QImage &image, int contrast)
 QImage FilterManager::setGamma(const QImage &image, double gamma)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->gamma(gamma, gamma, gamma);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -694,6 +761,8 @@ QImage FilterManager::setGamma(const QImage &image, double gamma)
 QImage FilterManager::outsideFrame(const QImage &image, int width, QColor color)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->borderColor(Magick::ColorRGB(color.redF(), color.greenF(), color.blueF()));
     magickImage->border(Magick::Geometry(width,width));
 
@@ -706,6 +775,8 @@ QImage FilterManager::outsideFrame(const QImage &image, int width, QColor color)
 QImage FilterManager::deSpeckle(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->despeckle();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -717,6 +788,8 @@ QImage FilterManager::deSpeckle(const QImage &image)
 QImage FilterManager::negative(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->negate(false);
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -728,6 +801,8 @@ QImage FilterManager::negative(const QImage &image)
 QImage FilterManager::autoLevels(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->equalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -739,6 +814,8 @@ QImage FilterManager::autoLevels(const QImage &image)
 QImage FilterManager::autoContrast(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->normalize();
 
     QImage modifiedImage = d->toQtImage(magickImage);
@@ -1026,6 +1103,8 @@ QImage FilterManager::posterize(const QImage &image)
 QImage FilterManager::pixelScatter(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->spread(5);
     QImage modifiedImage = d->toQtImage(magickImage);
     delete magickImage;
@@ -1035,6 +1114,8 @@ QImage FilterManager::pixelScatter(const QImage &image)
 QImage FilterManager::sketch(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
+    if (!magickImage)
+        return image;
     magickImage->edge(1.0);
     magickImage->negate();
     QImage modifiedImage = d->toQtImage(magickImage);
