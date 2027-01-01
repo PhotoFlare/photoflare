@@ -839,7 +839,8 @@ QString MainWindow::prepareFile(const QString& fileName)
     QImageReader reader(fileName);
     reader.setDecideFormatFromContent(true); // Autodetect file type without depending on extension
 
-    if(!fileTypeSupported(reader.supportedImageFormats(),reader.format()))
+    if(!fileTypeSupported(reader.supportedImageFormats(),reader.format())
+            || reader.read().isNull())
     {
         newFileName = "";
         showError(tr("Please open a valid image file"));
@@ -997,10 +998,12 @@ void MainWindow::on_actionSave_As_triggered()
                 }
             }
         }
-        if (defaultFilter.isEmpty() && SETTINGS->getSaveFormatEnabled())
-            defaultFilter = filters.at(SETTINGS->getSaveFormat().toInt());
+        const int saveFormatIndex = SETTINGS->getSaveFormat().toInt();
+        if (defaultFilter.isEmpty() && SETTINGS->getSaveFormatEnabled()
+                && saveFormatIndex >= 0 && saveFormatIndex < filters.size())
+            defaultFilter = filters.at(saveFormatIndex);
         // HEIC is read-only, so suggest JPEG for iPhone photos.
-        if (defaultFilter.isEmpty() && HeifLoader::hasHeifSuffix(currentFileName.chopped(4)))
+        if (defaultFilter.isEmpty() && HeifLoader::hasHeifSuffix(widget->imagePath()))
             defaultFilter = filters.at(1);
 
         // Get fileName from the dialog
@@ -1080,24 +1083,27 @@ void MainWindow::on_actionSave_As_triggered()
     }
 }
 
-void MainWindow::saveContent()
+bool MainWindow::saveContent()
 {
-    QString currentFileName = ui->mdiArea->currentSubWindow()->windowTitle();
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (!widget)
+        return false;
 
-    const QString filePath = currentFileName.mid(0,currentFileName.length() - 4);
-
-    if(currentFileName.contains(untitledTabName() + " [*]") || HeifLoader::hasHeifSuffix(filePath))
+    // HEIC is read-only, so saving one goes through Save As.
+    if (widget->imagePath().isEmpty() || HeifLoader::hasHeifSuffix(widget->imagePath()))
     {
         on_actionSave_As_triggered();
+        return !ui->mdiArea->currentSubWindow()->isWindowModified();
     }
-    else if (saveImage(filePath,-1))
-    {
-        ui->mdiArea->currentSubWindow()->setWindowModified(false);
-    }
-    else
+
+    if (!saveImage(widget->imagePath(),-1))
     {
         showError(tr("Unable to save image."));
+        return false;
     }
+
+    ui->mdiArea->currentSubWindow()->setWindowModified(false);
+    return true;
 }
 
 bool MainWindow::saveImage(const QString &fileName, int quality)
@@ -2463,6 +2469,14 @@ void MainWindow::on_actionAutomate_Batch_triggered()
 
 void MainWindow::batchProcess_fileProcessFinished(QString file, QImage image)
 {
+    if (QFileInfo::exists(file)
+            && QMessageBox::question(this, tr("Overwrite File"),
+                   tr("%1 already exists. Overwrite it?").arg(file),
+                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+    {
+        return;
+    }
+
     addPaintWidget(createPaintWidget(image.size(),Qt::white));
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
@@ -2472,9 +2486,13 @@ void MainWindow::batchProcess_fileProcessFinished(QString file, QImage image)
 
     if(saveImage(file,-1))
     {
+        if (widget)
+            widget->setImagePath(file);
+        ui->mdiArea->currentSubWindow()->setWindowTitle(file + " [*]");
         ui->mdiArea->currentSubWindow()->setWindowModified(false);
-        ui->mdiArea->currentSubWindow()->setWindowTitle(file);
     }
+    else
+        showError(tr("Unable to save image."));
 }
 
 void MainWindow::batchProcess_batchProgress(int index,int total)
@@ -3388,9 +3406,8 @@ bool MainWindow::handleCloseChildWindow(QMdiSubWindow *subWindow)
         }
         else if (buttonCode == QMessageBox::Yes)
         {
-            saveContent();
             // Keep the image open if the save failed or was cancelled.
-            if (subWindow->isWindowModified())
+            if (!saveContent())
                 return true;
         }
     }

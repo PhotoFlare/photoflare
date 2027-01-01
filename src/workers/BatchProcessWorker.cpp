@@ -20,6 +20,8 @@
 //#include <QDebug>
 #include <QFileInfo>
 
+#include <exception>
+
 #include "BatchProcessWorker.h"
 #include "../HeifLoader.h"
 #include "PaintWidget.h"
@@ -40,8 +42,12 @@ void BatchProcessWorker:: process()
     foreach (QString file, m_params->fileList()) {
         if (m_cancelled)
             break;
+        // A corrupt file or a GraphicsMagick exception must not terminate
+        // the whole application; skip that file and keep processing.
+        try {
         QImage image = HeifLoader::isHeif(file) ? HeifLoader::load(file) : QImage(file);
-        if (image.isNull()) {
+        if (image.isNull())
+        {
             emit batchProgress(++i, m_params->fileList().size());
             continue;
         }
@@ -212,8 +218,15 @@ void BatchProcessWorker:: process()
         image = FilterManager::instance()->setContrast(image, m_params->contrast());
         image = FilterManager::instance()->setGamma(image, m_params->gamma());
 
-        QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
-        emit fileProcessFinished(newFile, image);
+        if (!image.isNull())
+        {
+            QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
+            emit fileProcessFinished(newFile, image);
+        }
+        } catch (const std::exception &) {
+            // Skip the file that failed; other files still process.
+        } catch (...) {
+        }
         emit batchProgress(++i, m_params->fileList().size());
     }
 }
