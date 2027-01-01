@@ -21,6 +21,7 @@
 #include <QFileInfo>
 
 #include "BatchProcessWorker.h"
+#include "../HeifLoader.h"
 #include "PaintWidget.h"
 #include "FilterManager.h"
 
@@ -39,7 +40,11 @@ void BatchProcessWorker:: process()
     foreach (QString file, m_params->fileList()) {
         if (m_cancelled)
             break;
-        QImage image(file);
+        QImage image = HeifLoader::isHeif(file) ? HeifLoader::load(file) : QImage(file);
+        if (image.isNull()) {
+            emit batchProgress(++i, m_params->fileList().size());
+            continue;
+        }
         if(m_params->changeImageSize())
         {
             if(!m_params->imageSizeUnits())

@@ -33,6 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgraphicsmagick++-dev libomp-dev \
+            libheif-dev pkg-config \
             libfftw3-dev libcurl4-openssl-dev
 
       # Build the application and stage it into appdir/ using the
@@ -40,7 +41,7 @@ jobs:
       # correct INSTALLS targets for binary, icons, .desktop, and appstream.
       - name: Build and stage
         run: |
-          qmake CONFIG+=release PREFIX=/usr
+          qmake CONFIG+=release CONFIG+=require_heif PREFIX=/usr
           make -j$(nproc)
           make install INSTALL_ROOT=$PWD/appdir
 

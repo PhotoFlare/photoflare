@@ -606,6 +606,29 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
     this->init();
 }
 
+PaintWidget::PaintWidget(const QString &imagePath, const QImage &image, const QByteArray &exif, QWidget *parent)
+    : QGraphicsView(parent)
+    , d(new PaintWidgetPrivate(this))
+    , progressIndicator(nullptr)
+{
+    d->initialize(image);
+    d->imagePath = imagePath;
+    d->exifBlob = exif;
+
+    if (!exif.isEmpty()) {
+        try {
+            // GraphicsMagick may not read the source format, so list the tags from a placeholder.
+            Magick::Image probe(Magick::Geometry(1, 1), Magick::Color("white"));
+            probe.profile("EXIF", Magick::Blob(exif.constData(), static_cast<size_t>(exif.size())));
+            d->exifString = QString::fromStdString(probe.attribute("EXIF:*"));
+        } catch (Magick::Exception &) {
+            // Unparseable EXIF is still preserved on save
+        }
+    }
+
+    this->init();
+}
+
 PaintWidget::PaintWidget(const QSize &imageSize, const QColor &bgcolor, QWidget *parent)
     : QGraphicsView(parent)
     , d(new PaintWidgetPrivate(this))

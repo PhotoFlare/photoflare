@@ -44,6 +44,7 @@
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
 
+#include "HeifLoader.h"
 #include "./tools/PaintBrushTool.h"
 #include "./tools/PaintBrushAdvTool.h"
 #include "./tools/ColourPickerTool.h"
@@ -731,9 +732,10 @@ void MainWindow::on_actionOpen_triggered()
 {
     const QString filters =
         tr("Image Files") +
-        "(*.png *.PNG *.jpg *.jpeg *.JPG *.JPEG *.gif *.GIF *.tif *.tiff *.TIF *.TIFF *.bmp *.BMP *.ico *.ICO *.pbm *.PBM *.pgm *.PGM *.ppm *.PPM *.webp);;"
+        "(*.png *.PNG *.jpg *.jpeg *.JPG *.JPEG *.heic *.HEIC *.heif *.HEIF *.hif *.HIF *.gif *.GIF *.tif *.tiff *.TIF *.TIFF *.bmp *.BMP *.ico *.ICO *.pbm *.PBM *.pgm *.PGM *.ppm *.PPM *.webp);;"
         "PNG(*.png *.PNG);;"
         "JPEG(*.jpg *.jpeg *.JPG *.JPEG);;"
+        "HEIC(*.heic *.HEIC *.heif *.HEIF *.hif *.HIF);;"
         "GIF(*.gif *.GIF);;"
         "TIFF(*.tif *.tiff *.TIF *.TIFF);;"
         "BMP(*.bmp *.BMP);;"
@@ -786,7 +788,8 @@ void MainWindow::on_actionOpen_triggered()
             previewLabel->setText(QObject::tr("No Preview"));
             return;
         }
-        QPixmap pixmap(path);
+        const QPixmap pixmap = HeifLoader::isHeif(path) ? QPixmap::fromImage(HeifLoader::load(path))
+                                                        : QPixmap(path);
         if (!pixmap.isNull()) {
             previewLabel->setPixmap(
                 pixmap.scaled(previewLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -850,6 +853,21 @@ void MainWindow::openFile(const QString& fileName)
     if(!fileExists(fileName))
     {
         showError(tr("Image does not exist at this file path"));
+    }
+    else if (HeifLoader::isHeif(fileName))
+    {
+        QByteArray exif;
+        QString error;
+        const QImage image = HeifLoader::load(fileName, &exif, &error);
+        if (image.isNull())
+        {
+            showError(tr("Please open a valid image file") + "\n\n" + error);
+            return;
+        }
+
+        addPaintWidget(new PaintWidget(fileName, image, exif));
+        SETTINGS->addRecentFile(fileName);
+        updateRecentFilesMenu();
     }
     else
     {
@@ -981,6 +999,9 @@ void MainWindow::on_actionSave_As_triggered()
         }
         if (defaultFilter.isEmpty() && SETTINGS->getSaveFormatEnabled())
             defaultFilter = filters.at(SETTINGS->getSaveFormat().toInt());
+        // HEIC is read-only, so suggest JPEG for iPhone photos.
+        if (defaultFilter.isEmpty() && HeifLoader::hasHeifSuffix(currentFileName.chopped(4)))
+            defaultFilter = filters.at(1);
 
         // Get fileName from the dialog
         QString fileName = QFileDialog::getSaveFileName(this, tr("Save File"),
@@ -1063,14 +1084,19 @@ void MainWindow::saveContent()
 {
     QString currentFileName = ui->mdiArea->currentSubWindow()->windowTitle();
 
-    if(currentFileName.contains(untitledTabName() + " [*]"))
+    const QString filePath = currentFileName.mid(0,currentFileName.length() - 4);
+
+    if(currentFileName.contains(untitledTabName() + " [*]") || HeifLoader::hasHeifSuffix(filePath))
     {
         on_actionSave_As_triggered();
     }
+    else if (saveImage(filePath,-1))
+    {
+        ui->mdiArea->currentSubWindow()->setWindowModified(false);
+    }
     else
     {
-        saveImage(currentFileName.mid(0,currentFileName.length() - 4),-1);
-        ui->mdiArea->currentSubWindow()->setWindowModified(false);
+        showError(tr("Unable to save image."));
     }
 }
 
@@ -1183,7 +1209,7 @@ void MainWindow::on_actionImage_properties_triggered()
             dialog.setDate(QString("%1").arg(fileInfo.lastModified().toString("dd/MM/yyyy hh:mm")));
 
             QImageReader reader(widget->imagePath());
-            dialog.setFileType(reader.format());
+            dialog.setFileType(HeifLoader::isHeif(widget->imagePath()) ? QByteArray("heic") : reader.format());
         }
         dialog.setColorCount(widget->image());
         dialog.setSize(widget->image().size());
@@ -3363,6 +3389,9 @@ bool MainWindow::handleCloseChildWindow(QMdiSubWindow *subWindow)
         else if (buttonCode == QMessageBox::Yes)
         {
             saveContent();
+            // Keep the image open if the save failed or was cancelled.
+            if (subWindow->isWindowModified())
+                return true;
         }
     }
     subWindow->setWindowModified(false);

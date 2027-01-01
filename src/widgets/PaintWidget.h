@@ -37,6 +37,10 @@ public:
      */
     PaintWidget(const QString &imagePath, QWidget *parent = nullptr);
     /*!
+     * Constructs the widget from an image the caller has already decoded from imagePath
+     */
+    PaintWidget(const QString &imagePath, const QImage &image, const QByteArray &exif, QWidget *parent = nullptr);
+    /*!
      * Constructs the widget that contains an empty image with passed size
      */
     PaintWidget(const QSize &imageSize, const QColor &bgcolor, QWidget *parent = nullptr);
