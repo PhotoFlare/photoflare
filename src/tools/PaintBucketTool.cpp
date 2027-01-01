@@ -26,14 +26,17 @@ PaintBucketTool::PaintBucketTool(QObject *parent)
 
 void PaintBucketTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {
-    QPoint newPos(pos.x()-1,pos.y()+1);
+    const QImage *image = dynamic_cast<QImage*>(m_paintDevice);
+    if (!image || !image->rect().contains(pos))
+        return;
+
     switch(button)
     {
         case Qt::LeftButton:
-            emit floodFillPrimaryColor(newPos);
+            emit floodFillPrimaryColor(pos);
             break;
         case Qt::RightButton:
-            emit floodFillSecondaryColor(newPos);
+            emit floodFillSecondaryColor(pos);
             break;
         default:
             break;
@@ -42,5 +45,6 @@ void PaintBucketTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 
 QCursor PaintBucketTool::getCursor()
 {
-    return QCursor(QPixmap (QString(":/cursors/assets/cursors/bucket.png")));
+    // Hotspot is the bottom of the paint drip in the 24x24 icon.
+    return QCursor(QPixmap (QString(":/cursors/assets/cursors/bucket.png")), 4, 21);
 }
