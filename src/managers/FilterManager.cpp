@@ -987,6 +987,7 @@ QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int t
             if (!selected(x, y + 1)) addEdge(x + 1, y + 1, x, y + 1);
             if (!selected(x - 1, y)) addEdge(x, y + 1, x, y);
         }
+    }
 
     QPolygon polygon;
     int loopCount = 0;
