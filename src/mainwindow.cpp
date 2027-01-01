@@ -27,6 +27,7 @@
 #include <QVBoxLayout>
 #include <QMdiSubWindow>
 #include <QPainterPath>
+#include <QPointer>
 #include <QtPrintSupport/QPrinter>
 #include <QtPrintSupport/QPrintDialog>
 #include <QThread>
@@ -430,7 +431,7 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
     connect(worker, &FilterWorker::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget, postProcess, original](QImage image) {
+    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), postProcess, original](QImage image) {
         if (widget) {
             applyFilteredImage(widget, original, image);
             if (postProcess)
@@ -465,7 +466,7 @@ void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
     connect(worker, &FilterWorkerMP::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget, original](QImage image) {
+    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), original](QImage image) {
         if (widget) {
             applyFilteredImage(widget, original, image);
             widget->setEnabled(true);
@@ -647,9 +648,11 @@ void MainWindow::showFilterDialog(IFilterPlugin* plugin)
 
     connect(thread, &QThread::started, worker, &PluginFilterWorker::process);
     connect(worker, &PluginFilterWorker::filterProcessFinished,
-            this, [this, w, original](QImage image) {
-        applyFilteredImage(w, original, image);
-        w->setEnabled(true);
+            this, [this, w = QPointer<PaintWidget>(w), original](QImage image) {
+        if (w) {
+            applyFilteredImage(w, original, image);
+            w->setEnabled(true);
+        }
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &PluginFilterWorker::filterProcessFinished,
@@ -2960,7 +2963,7 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget, snapshot, sel](QImage filled) {
+    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
         if (!sel.isEmpty()) {
             QPainterPath inside;
             inside.addPolygon(sel);
@@ -2972,7 +2975,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        widget->setImage(filled);
+        if (widget)
+            widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
@@ -3003,7 +3007,7 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget, snapshot, sel](QImage filled) {
+    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
         if (!sel.isEmpty()) {
             QPainterPath inside;
             inside.addPolygon(sel);
@@ -3015,7 +3019,8 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        widget->setImage(filled);
+        if (widget)
+            widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
