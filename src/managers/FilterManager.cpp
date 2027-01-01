@@ -34,6 +34,7 @@
 #include <QHash>
 #include <QVector>
 #include <climits>
+#include <cmath>
 #include <utility>
 
 //#include <QElapsedTimer>
@@ -736,6 +737,90 @@ QImage FilterManager::autoLevels(const QImage &image)
     return modifiedImage;
 }
 
+namespace {
+
+// Builds one channel's 256-entry Levels lookup table:
+//   t   = clamp((v - inputBlack) / (inputWhite - inputBlack), 0, 1)
+//   t   = t ^ (1 / gamma)
+//   out = outputBlack + t * (outputWhite - outputBlack)
+void buildLevelsLut(const FilterManager::LevelsParams &params, unsigned char lut[256])
+{
+    const int inputBlack = qBound(0, params.inputBlack, 254);
+    const int inputWhite = qBound(inputBlack + 1, params.inputWhite, 255);
+    const int outputBlack = qBound(0, params.outputBlack, 255);
+    const int outputWhite = qBound(0, params.outputWhite, 255);
+    const double gamma = (params.gamma > 0.0) ? params.gamma : 1.0;
+    const double range = static_cast<double>(inputWhite - inputBlack);
+
+    for (int v = 0; v < 256; ++v) {
+        double t = (v - inputBlack) / range;
+        t = qBound(0.0, t, 1.0);
+        t = std::pow(t, 1.0 / gamma);
+        const double out = outputBlack + t * (outputWhite - outputBlack);
+        lut[v] = static_cast<unsigned char>(qBound(0, qRound(out), 255));
+    }
+}
+
+} // namespace
+
+QImage FilterManager::applyLevels(const QImage &image, const LevelsParams params[4])
+{
+    if (image.isNull() || !params)
+        return image;
+
+    // Compose the RGB master table (params[0]) with each channel's own
+    // table (params[1..3]): channel first passes through the master.
+    unsigned char masterLut[256];
+    buildLevelsLut(params[0], masterLut);
+    unsigned char lut[3][256];
+    for (int c = 0; c < 3; ++c) {
+        unsigned char channelLut[256];
+        buildLevelsLut(params[c + 1], channelLut);
+        for (int v = 0; v < 256; ++v)
+            lut[c][v] = channelLut[masterLut[v]];
+    }
+
+    const bool hasAlpha = image.hasAlphaChannel();
+    QImage result = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int a = qAlpha(pixel);
+            if (a == 0) {
+                // Fully transparent: colour is undefined, keep it empty
+                // and preserve the alpha exactly.
+                line[x] = qRgba(0, 0, 0, 0);
+                continue;
+            }
+            // Unpremultiply so the tables see the real colour, apply
+            // them, then repremultiply. Alpha itself is untouched.
+            int r = qRed(pixel);
+            int g = qGreen(pixel);
+            int b = qBlue(pixel);
+            if (a != 255) {
+                r = qMin(255, (r * 255 + a / 2) / a);
+                g = qMin(255, (g * 255 + a / 2) / a);
+                b = qMin(255, (b * 255 + a / 2) / a);
+            }
+            r = lut[0][r];
+            g = lut[1][g];
+            b = lut[2][b];
+            if (a != 255) {
+                r = (r * a + 127) / 255;
+                g = (g * a + 127) / 255;
+                b = (b * a + 127) / 255;
+            }
+            line[x] = qRgba(r, g, b, a);
+        }
+    }
+
+    if (!hasAlpha)
+        result = result.convertToFormat(QImage::Format_RGB32);
+    return result;
+}
+
 QImage FilterManager::autoContrast(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
@@ -837,7 +922,48 @@ QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int t
     const QImage img = image.convertToFormat(QImage::Format_ARGB32);
     const int w = img.width();
     const int h = img.height();
-    const QVector<char> mask = matchMask(img, pos, tolerance, color);
+    const QRgb target = img.pixel(pos);
+
+    // Tolerance is a percentage, applied as an RGBA distance from the clicked colour
+    const double maxDist = qBound(0, tolerance, 100) / 100.0 * 255.0;
+    const double maxDist2 = maxDist * maxDist;
+    auto matches = [&](QRgb px) {
+        const int dr = qRed(px) - qRed(target);
+        const int dg = qGreen(px) - qGreen(target);
+        const int db = qBlue(px) - qBlue(target);
+        const int da = qAlpha(px) - qAlpha(target);
+        return dr * dr + dg * dg + db * db + da * da <= maxDist2;
+    };
+
+    QVector<char> mask(w * h, 0);
+    if (color) {
+        for (int y = 0; y < h; ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+            for (int x = 0; x < w; ++x)
+                if (matches(line[x]))
+                    mask[y * w + x] = 1;
+        }
+    } else {
+        QVector<int> stack;
+        stack.append(pos.y() * w + pos.x());
+        mask[pos.y() * w + pos.x()] = 1;
+        while (!stack.isEmpty()) {
+            const int idx = stack.takeLast();
+            const int x = idx % w;
+            const int y = idx / w;
+            const int neighbours[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+            for (const auto &n : neighbours) {
+                const int nx = n[0], ny = n[1];
+                if (nx < 0 || nx >= w || ny < 0 || ny >= h)
+                    continue;
+                const int nidx = ny * w + nx;
+                if (!mask[nidx] && matches(img.pixel(nx, ny))) {
+                    mask[nidx] = 1;
+                    stack.append(nidx);
+                }
+            }
+        }
+    }
 
     auto selected = [&](int x, int y) {
         return x >= 0 && x < w && y >= 0 && y < h && mask[y * w + x];

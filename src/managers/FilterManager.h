@@ -27,6 +27,18 @@ class ChannelType;
 class FilterManager
 {
 public:
+    // One channel's Levels settings. Input black/white and output
+    // black/white are 0-255 levels, gamma is the midtone exponent
+    // (1.0 = unchanged, > 1 brightens midtones, < 1 darkens them).
+    struct LevelsParams
+    {
+        int inputBlack = 0;
+        int inputWhite = 255;
+        double gamma = 1.0;
+        int outputBlack = 0;
+        int outputWhite = 255;
+    };
+
     ~FilterManager();
     static FilterManager* instance();
 
@@ -79,6 +91,11 @@ public:
     QImage deSpeckle(const QImage &image);
     QImage outsideFrame(const QImage &image, int width, QColor color);
     QImage autoLevels(const QImage &image);
+    // Levels adjustment. params[0] is the RGB master (applied to every
+    // channel first), params[1..3] are red, green and blue (applied
+    // after the master). Alpha is preserved; colours are unpremultiplied
+    // before the lookup tables are applied and repremultiplied after.
+    QImage applyLevels(const QImage &image, const LevelsParams params[4]);
     QImage autoContrast(const QImage &image);
     QImage floodFill(const QImage &image, const QPoint &pos, const QColor &color, int tolerance);
     QPolygon selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color);

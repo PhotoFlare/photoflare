@@ -92,6 +92,7 @@
 #include "dialogs/outerframedialog.h"
 #include "dialogs/dropshadowdialog.h"
 #include "dialogs/huedialog.h"
+#include "dialogs/levelsdialog.h"
 #include "dialogs/compressiondialog.h"
 #include "dialogs/transparentdialog.h"
 #include "dialogs/batchdialog.h"
@@ -1839,6 +1840,22 @@ void MainWindow::onHuePreviewChanged(QImage image, bool colorize, QColor color, 
     else
     {
         dlg->setPreviewImage(FilterManager::instance()->hue(image, degrees));
+    }
+}
+
+void MainWindow::on_actionLevels_triggered()
+{
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (widget)
+    {
+        LevelsDialog dlg(this, widget->image());
+        if (dlg.exec() && !dlg.isIdentity())
+        {
+            FilterManager::LevelsParams params[4];
+            dlg.levelsParams(params);
+            applyFilteredImage(widget, widget->image(),
+                               FilterManager::instance()->applyLevels(widget->image(), params));
+        }
     }
 }
 
@@ -3825,7 +3842,6 @@ void MainWindow::disableUnimplementedActions(bool hide)
         ui->actionHue_Saturation->setVisible(false);
         ui->actionInformation->setVisible(false);
         ui->actionInvert->setVisible(false);
-        ui->actionLevels->setVisible(false);
         ui->actionLoad_shape->setVisible(false);
         ui->actionManual_settings->setVisible(false);
         ui->actionMore_highlights->setVisible(false);
