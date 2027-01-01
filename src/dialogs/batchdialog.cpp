@@ -30,6 +30,7 @@
 #include "batchdialog.h"
 #include "ui_batchdialog.h"
 #include "../Settings.h"
+#include "../HeifLoader.h"
 
 enum {Pixels, Percent};
 
@@ -552,7 +553,12 @@ char batchDialog::flip() const
 
 void batchDialog::on_addFilesButton_clicked()
 {
-    QStringList selected = QFileDialog::getOpenFileNames(this, tr("Select Files"), d->openDir, tr("Image Files (*.png *.jpg *.jpeg *.gif)"));
+    QString filter = tr("Image Files (*.png *.jpg *.jpeg *.gif)");
+    // Appended outside tr() so existing translations of the label still apply.
+    const int closing = filter.lastIndexOf(')');
+    if (closing >= 0)
+        filter.insert(closing, " *.heic *.heif *.hif *.HEIC *.HEIF *.HIF");
+    QStringList selected = QFileDialog::getOpenFileNames(this, tr("Select Files"), d->openDir, filter);
 
     if (selected.isEmpty())
         return;
@@ -720,7 +726,7 @@ void batchDialog::addFilesToList(const QStringList &files)
         if (base->contains(file))
             continue;
         QMimeType mime = db.mimeTypeForFile(file, QMimeDatabase::MatchContent);
-        if (!validMimeTypes.contains(mime.name()))
+        if (!validMimeTypes.contains(mime.name()) && !HeifLoader::isHeif(file))
             continue;
         newFiles.append(file);
     }

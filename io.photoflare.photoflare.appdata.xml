@@ -9,7 +9,7 @@
 
   <description>
     <p>
-      This is an effort to bring quick, simple but powerful image editing to the masses. PhotoFlare is inspired by the image editor currently only available on Microsoft Windows – PhotoFiltre. However, it will not be a straight clone. It is being built from the ground up to be much improved and cross platform too!
+      This is an effort to bring quick, simple but powerful image editing to the masses. PhotoFlare is built from the ground up to be cross platform.
     </p>
     <p>Features:</p>
     <ul>
@@ -27,7 +27,7 @@
     <name>Photoflare Developers</name>
   </developer>
   <url type="homepage">https://photoflare.io</url>
-  <url type="bugtracker>https://github.com/PhotoFlare/photoflare/issues</url>
+  <url type="bugtracker">https://github.com/PhotoFlare/photoflare/issues</url>
   <url type="vcs-browser">https://github.com/PhotoFlare/photoflare</url>
   <launchable type="desktop-id">photoflare.desktop</launchable>
   <provides>
@@ -44,6 +44,18 @@
 
 
   <releases>
+    <release version="1.7.7" date="2027-01-01">
+        <description>
+          <ul>
+            <li>Added support for opening iPhone HEIC/HEIF photos.</li>
+            <li>The font preview in the Text dialog now updates as you type.</li>
+            <li>Fixed undo not being available while painting inside a selection.</li>
+            <li>Fixed images being closed or marked as saved when saving failed or was cancelled.</li>
+            <li>Added a PhotoFlare Studio link to the Help menu.</li>
+            <li>Fixed OpenGL issues in the Snap package.</li>
+          </ul>
+        </description>
+    </release>
     <release version="1.7.6" date="2026-11-25">
         <description>
           <ul>

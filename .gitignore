@@ -22,6 +22,7 @@ prime/
 snap/.snapcraft/
 stage/
 external/GraphicsMagick-1.3.28
+external/libheif/
 build
 external/gmic-qt-build/
 build-gmic-qt-src/

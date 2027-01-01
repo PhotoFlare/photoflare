@@ -23,6 +23,7 @@
 #include <exception>
 
 #include "BatchProcessWorker.h"
+#include "../HeifLoader.h"
 #include "PaintWidget.h"
 #include "FilterManager.h"
 
@@ -44,7 +45,7 @@ void BatchProcessWorker:: process()
         // A corrupt file or a GraphicsMagick exception must not terminate
         // the whole application; skip that file and keep processing.
         try {
-        QImage image(file);
+        QImage image = HeifLoader::isHeif(file) ? HeifLoader::load(file) : QImage(file);
         if (image.isNull())
         {
             emit batchProgress(++i, m_params->fileList().size());
