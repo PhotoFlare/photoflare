@@ -24,6 +24,31 @@
 #include <QImage>
 #include <QtMath>
 
+namespace {
+
+// Blend two straight-alpha colours by weight (0 = dst, 1 = src).
+// The blend is done in premultiplied space: averaging the RGB channels
+// independently lets transparent black (0,0,0,0) leak into
+// semi-transparent pixels, so repeated strokes turn them black.
+QRgb blendPremultiplied(QRgb src, QRgb dst, float weight)
+{
+    const float srcAlpha = qAlpha(src) / 255.0f;
+    const float dstAlpha = qAlpha(dst) / 255.0f;
+    const float outAlpha = srcAlpha * weight + dstAlpha * (1.0f - weight);
+    if (outAlpha <= 0.0f)
+        return qRgba(0, 0, 0, 0);
+
+    const int r = qBound(0, int((qRed(src) * srcAlpha * weight
+                                  + qRed(dst) * dstAlpha * (1.0f - weight)) / outAlpha + 0.5f), 255);
+    const int g = qBound(0, int((qGreen(src) * srcAlpha * weight
+                                  + qGreen(dst) * dstAlpha * (1.0f - weight)) / outAlpha + 0.5f), 255);
+    const int b = qBound(0, int((qBlue(src) * srcAlpha * weight
+                                  + qBlue(dst) * dstAlpha * (1.0f - weight)) / outAlpha + 0.5f), 255);
+    return qRgba(r, g, b, int(outAlpha * 255.0f + 0.5f));
+}
+
+} // namespace
+
 class SmudgeToolPrivate
 {
 public:
@@ -114,12 +139,18 @@ void SmudgeTool::onMouseMove(const QPoint &pos)
 
     // Build the blended patch: smudge buffer painted over current pixels,
     // modulated by a circular falloff mask so edges are smooth.
+    // currentPatch is clipped at the canvas edges, so remember where it
+    // actually starts to keep buffer and canvas coordinates aligned.
     QImage blended = currentPatch.copy();
+    const int patchX = qMax(0, destX);
+    const int patchY = qMax(0, destY);
+    const int offsetX = patchX - destX;
+    const int offsetY = patchY - destY;
 
-    for (int y = 0; y < r; ++y) {
-        for (int x = 0; x < r; ++x) {
-            const float dx   = x - half;
-            const float dy   = y - half;
+    for (int y = 0; y < blended.height(); ++y) {
+        for (int x = 0; x < blended.width(); ++x) {
+            const float dx   = (x + offsetX) - half;
+            const float dy   = (y + offsetY) - half;
             const float dist = qSqrt(dx * dx + dy * dy);
             if (dist > half) continue;
 
@@ -127,22 +158,19 @@ void SmudgeTool::onMouseMove(const QPoint &pos)
             const float t = 1.0f - (dist / half);
             const float alpha = strength * t * t;
 
-            const QRgb src = d->smudgeBuffer.pixel(x, y);
-            const QRgb dst = (x < currentPatch.width() && y < currentPatch.height())
-                             ? currentPatch.pixel(x, y)
-                             : src;
-
-            const int nr = int(qRed(src)   * alpha + qRed(dst)   * (1.0f - alpha));
-            const int ng = int(qGreen(src) * alpha + qGreen(dst) * (1.0f - alpha));
-            const int nb = int(qBlue(src)  * alpha + qBlue(dst)  * (1.0f - alpha));
-            const int na = int(qAlpha(src) * alpha + qAlpha(dst) * (1.0f - alpha));
-            blended.setPixel(x, y, qRgba(nr, ng, nb, na));
+            const QRgb src = d->smudgeBuffer.pixel(x + offsetX, y + offsetY);
+            const QRgb dst = currentPatch.pixel(x, y);
+            blended.setPixel(x, y, blendPremultiplied(src, dst, alpha));
         }
     }
 
-    // Commit blended patch to canvas
+    // Commit blended patch to canvas. The patch already holds the final
+    // pixel values, so write it with CompositionMode_Source: the default
+    // SourceOver would composite it over the destination a second time
+    // and pump the alpha of semi-transparent pixels up towards opaque.
     QPainter painter(image);
-    painter.drawImage(destX, destY, blended);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(patchX, patchY, blended);
     painter.end();
 
     // Update smudge buffer: gradually absorb the destination pixels so the
@@ -151,15 +179,13 @@ void SmudgeTool::onMouseMove(const QPoint &pos)
     for (int y = 0; y < r; ++y) {
         for (int x = 0; x < r; ++x) {
             const QRgb buf = d->smudgeBuffer.pixel(x, y);
-            const QRgb cur = (x < currentPatch.width() && y < currentPatch.height())
-                             ? currentPatch.pixel(x, y)
+            const int curX = x - offsetX;
+            const int curY = y - offsetY;
+            const QRgb cur = (curX >= 0 && curX < currentPatch.width()
+                              && curY >= 0 && curY < currentPatch.height())
+                             ? currentPatch.pixel(curX, curY)
                              : buf;
-
-            const int nr = int(qRed(buf)   * (1.0f - pickup) + qRed(cur)   * pickup);
-            const int ng = int(qGreen(buf) * (1.0f - pickup) + qGreen(cur) * pickup);
-            const int nb = int(qBlue(buf)  * (1.0f - pickup) + qBlue(cur)  * pickup);
-            const int na = int(qAlpha(buf) * (1.0f - pickup) + qAlpha(cur) * pickup);
-            d->smudgeBuffer.setPixel(x, y, qRgba(nr, ng, nb, na));
+            d->smudgeBuffer.setPixel(x, y, blendPremultiplied(cur, buf, pickup));
         }
     }
 
