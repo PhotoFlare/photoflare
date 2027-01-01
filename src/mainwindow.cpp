@@ -459,6 +459,11 @@ void MainWindow::updateBusyState()
     ui->menuBar->setEnabled(idle);
     ui->mainToolBar->setEnabled(idle);
     ui->toolBar->setEnabled(idle);
+    // BusyCursor rather than WaitCursor: other tabs stay usable.
+    if (idle)
+        unsetCursor();
+    else
+        setCursor(Qt::BusyCursor);
 }
 
 void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
