@@ -687,6 +687,42 @@ QImage FilterManager::setGamma(const QImage &image, double gamma)
     return modifiedImage;
 }
 
+QImage FilterManager::applyCurves(const QImage &image,
+                                  const std::array<std::array<quint8, 256>, 4> &luts)
+{
+    if (image.isNull())
+        return image;
+
+    // Work on premultiplied pixels and unpremultiply by hand, so the
+    // curves act on straight (unassociated) colour values and the
+    // alpha channel is preserved exactly.
+    QImage result = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int a = qAlpha(pixel);
+            if (a == 0) {
+                line[x] = qRgba(0, 0, 0, 0);
+                continue;
+            }
+            // Unpremultiply (premultiplied channel <= alpha by format).
+            int r = qMin(255, (qRed(pixel) * 255 + a / 2) / a);
+            int g = qMin(255, (qGreen(pixel) * 255 + a / 2) / a);
+            int b = qMin(255, (qBlue(pixel) * 255 + a / 2) / a);
+            // Combined RGB curve first, then the per-channel curves.
+            r = luts[1][luts[0][r]];
+            g = luts[2][luts[0][g]];
+            b = luts[3][luts[0][b]];
+            // Repremultiply, keeping alpha untouched.
+            line[x] = qRgba((r * a + 127) / 255,
+                            (g * a + 127) / 255,
+                            (b * a + 127) / 255, a);
+        }
+    }
+    return result;
+}
+
 QImage FilterManager::outsideFrame(const QImage &image, int width, QColor color)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
