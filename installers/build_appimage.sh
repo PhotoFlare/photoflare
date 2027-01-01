@@ -12,7 +12,7 @@
 # Output: PhotoFlare-<VERSION>-x86_64.AppImage in the repo root.
 #
 # Requirements (Ubuntu/Debian):
-#   sudo apt-get install -y libgraphicsmagick++-dev libomp-dev \
+#   sudo apt-get install -y libgraphicsmagick++-dev libomp-dev libheif-dev pkg-config \
 #     libfftw3-dev libcurl4-openssl-dev qt6-base-dev qt6-tools-dev qt6-tools-dev-tools \
 #     qt6-translations-l10n
 #
@@ -60,6 +60,7 @@ if command -v apt-get &>/dev/null; then
     [[ $EUID -ne 0 ]] && command -v sudo &>/dev/null && SUDO="sudo"
     $SUDO apt-get install -y \
         libgraphicsmagick++-dev libomp-dev \
+        libheif-dev pkg-config \
         libfftw3-dev libcurl4-openssl-dev \
         qt6-base-dev qt6-tools-dev qt6-tools-dev-tools \
         qt6-translations-l10n
@@ -84,7 +85,7 @@ echo ""
 
 # Build photoflare and stage into appdir/
 echo "=== Building photoflare ==="
-"$QMAKE" CONFIG+=release PREFIX=/usr
+"$QMAKE" CONFIG+=release CONFIG+=require_heif PREFIX=/usr
 make -j$(nproc)
 make install INSTALL_ROOT="$REPO_ROOT/appdir"
 echo ""

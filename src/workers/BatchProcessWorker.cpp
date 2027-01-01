@@ -20,9 +20,44 @@
 //#include <QDebug>
 #include <QFileInfo>
 
+#include <exception>
+
 #include "BatchProcessWorker.h"
+#include "../HeifLoader.h"
 #include "PaintWidget.h"
 #include "FilterManager.h"
+
+// Scales contrast around mid-grey: -100% gives flat grey, +100% doubles it.
+// channel matches the batch dialog's list: all, red, green, blue, cyan, magenta, yellow.
+static QImage adjustContrast(const QImage &source, int percent, int channel)
+{
+    if (percent == 0 || source.isNull())
+        return source;
+
+    // The curve is symmetric, so adjusting cyan is the same as adjusting red, and so on
+    if (channel > 3)
+        channel -= 3;
+
+    int lut[256];
+    for (int i = 0; i < 256; i++)
+        lut[i] = qBound(0, qRound(127.5 + (i - 127.5) * (100 + percent) / 100.0), 255);
+
+    QImage image = source.convertToFormat(source.hasAlphaChannel() ? QImage::Format_ARGB32
+                                                                   : QImage::Format_RGB32);
+    for (int y = 0; y < image.height(); y++)
+    {
+        QRgb *line = reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x = 0; x < image.width(); x++)
+        {
+            const QRgb pixel = line[x];
+            line[x] = qRgba(channel == 0 || channel == 1 ? lut[qRed(pixel)] : qRed(pixel),
+                            channel == 0 || channel == 2 ? lut[qGreen(pixel)] : qGreen(pixel),
+                            channel == 0 || channel == 3 ? lut[qBlue(pixel)] : qBlue(pixel),
+                            qAlpha(pixel));
+        }
+    }
+    return image;
+}
 
 BatchProcessWorker::BatchProcessWorker(QObject *parent) : QObject(parent), m_cancelled(false)
 {
@@ -39,7 +74,15 @@ void BatchProcessWorker:: process()
     foreach (QString file, m_params->fileList()) {
         if (m_cancelled)
             break;
-        QImage image(file);
+        // A corrupt file or a GraphicsMagick exception must not terminate
+        // the whole application; skip that file and keep processing.
+        try {
+        QImage image = HeifLoader::isHeif(file) ? HeifLoader::load(file) : QImage(file);
+        if (image.isNull())
+        {
+            emit batchProgress(++i, m_params->fileList().size());
+            continue;
+        }
         if(m_params->changeImageSize())
         {
             if(!m_params->imageSizeUnits())
@@ -204,11 +247,18 @@ void BatchProcessWorker:: process()
 
         image = FilterManager::instance()->setBrightness(image, m_params->brightness());
         image = FilterManager::instance()->setSaturation(image, m_params->saturation());
-        image = FilterManager::instance()->setContrast(image, m_params->contrast());
+        image = adjustContrast(image, m_params->contrast(), m_params->contrastChannel());
         image = FilterManager::instance()->setGamma(image, m_params->gamma());
 
-        QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
-        emit fileProcessFinished(newFile, image);
+        if (!image.isNull())
+        {
+            QString newFile = m_params->outDir() + "/" + QFileInfo(file).baseName()+m_params->outputFormat();
+            emit fileProcessFinished(newFile, image);
+        }
+        } catch (const std::exception &) {
+            // Skip the file that failed; other files still process.
+        } catch (...) {
+        }
         emit batchProgress(++i, m_params->fileList().size());
     }
 }

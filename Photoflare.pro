@@ -32,6 +32,14 @@ win32-msvc {
     QMAKE_CXXFLAGS += /wd4828
 }
 
+# OpenMP for the multi-threaded filters on Windows. MSVC links vcomp140.dll
+# automatically; it has to ship with the application.
+win32-msvc: QMAKE_CXXFLAGS += /openmp
+win32-g++ {
+    QMAKE_CXXFLAGS += -fopenmp
+    LIBS += -fopenmp
+}
+
 # Project settings for Linux and Hurd. Adjust the paths as needed on your system.
 linux|hurd {
     INCLUDEPATH += /usr/include/GraphicsMagick
@@ -130,6 +138,7 @@ SOURCES += src/main.cpp \
     src/toolSettings/SprayCanSettingsWidget.cpp \
     src/toolSettings/LineSettingsWidget.cpp \
     src/toolSettings/MagicWandSettingsWidget.cpp \
+    src/toolSettings/PaintBucketSettingsWidget.cpp \
     src/toolSettings/StampSettingsWidget.cpp \
     src/toolSettings/BlurSettingsWidget.cpp \
     src/progress/QProgressIndicator.cpp \
@@ -194,6 +203,7 @@ HEADERS += src/mainwindow.h \
     src/toolSettings/SprayCanSettingsWidget.h \
     src/toolSettings/LineSettingsWidget.h \
     src/toolSettings/MagicWandSettingsWidget.h \
+    src/toolSettings/PaintBucketSettingsWidget.h \
     src/toolSettings/StampSettingsWidget.h \
     src/toolSettings/BlurSettingsWidget.h \
     src/widgets/imagepositionwidget.h \
@@ -236,6 +246,7 @@ FORMS += src/mainwindow.ui \
     src/toolSettings/SprayCanSettingsWidget.ui \
     src/toolSettings/LineSettingsWidget.ui \
     src/toolSettings/MagicWandSettingsWidget.ui \
+    src/toolSettings/PaintBucketSettingsWidget.ui \
     src/toolSettings/StampSettingsWidget.ui \
     src/toolSettings/BlurSettingsWidget.ui \
     src/toolSettings/erasersettingswidget.ui \

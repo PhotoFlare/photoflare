@@ -235,6 +235,24 @@
     </message>
 </context>
 <context>
+    <name>PaintBucketSettingsWidget</name>
+    <message>
+        <location filename="../src/toolSettings/PaintBucketSettingsWidget.ui" line="14"/>
+        <source>Form</source>
+        <translation>窗口</translation>
+    </message>
+    <message>
+        <location filename="../src/toolSettings/PaintBucketSettingsWidget.ui" line="25"/>
+        <source>Tolerance</source>
+        <translation>容差</translation>
+    </message>
+    <message>
+        <location filename="../src/toolSettings/PaintBucketSettingsWidget.ui" line="48"/>
+        <source>Opacity</source>
+        <translation>不透明度</translation>
+    </message>
+</context>
+<context>
     <name>MagicWandSettingsWidget</name>
     <message>
         <location filename="../src/toolSettings/MagicWandSettingsWidget.ui" line="14"/>

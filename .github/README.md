@@ -1,7 +1,7 @@
 # Photoflare
 
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL-yellowgreen.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![GitHub release](https://img.shields.io/badge/Release-1.7.6-green.svg)](https://github.com/PhotoFlare/photoflare/releases)
+[![GitHub release](https://img.shields.io/badge/Release-1.7.7-green.svg)](https://github.com/PhotoFlare/photoflare/releases)
 [![latest packaged version(s)](https://repology.org/badge/latest-versions/photoflare.svg)](https://repology.org/project/photoflare/versions)
 
 Photoflare is a powerful yet easy-to-use cross-platform image editor. It suits a wide variety of different tasks and users who value a more nimble workflow. Features include basic image editing capabilities, paint brushes, image filters, colour adjustments and more advanced features such as Batch image processing.
@@ -22,6 +22,7 @@ Information on current features and how to use the application will be
 - g++ (G++/Clang on Linux, MSVC/Clang on Windows or Clang on MacOSX)
 - libgraphicsmagick++1-dev
 - libomp-dev
+- libheif-dev and pkg-config (optional - HEIC/HEIF support)
 - libc6-dev
 - libqt6core6
 - libqt6gui6
@@ -29,14 +30,19 @@ Information on current features and how to use the application will be
 - qt6-base-dev
 
 #### Ubuntu (24.04)  
-`sudo apt-get install g++ libgraphicsmagick++1-dev libc6-dev libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libomp-dev qt6-base-dev qtcreator`
+`sudo apt-get install g++ libgraphicsmagick++1-dev libc6-dev libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libomp-dev libheif-dev pkg-config qt6-base-dev qtcreator`
 
 #### Ubuntu (26.04)
-`sudo apt-get install g++ libgraphicsmagick++1-dev libc6-dev libqt6core6 libqt6gui6 libqt6widgets6 libomp-21-dev qt6-base-dev qtcreator`
+`sudo apt-get install g++ libgraphicsmagick++1-dev libc6-dev libqt6core6 libqt6gui6 libqt6widgets6 libomp-21-dev libheif-dev pkg-config qt6-base-dev qtcreator`
 
 Compile using either by opening the .pro file with Qt Creator or use qmake passing the .pro file as a parameter. 
 
 `qmake Photoflare.pro`
+
+#### HEIC/HEIF (iPhone photos)
+qmake enables this when libheif is found, and prints a message when it is not.
+- macOS: `brew install libheif`
+- Windows: `vcpkg install "libheif[core,libde265]:x64-windows"`, copy `include` and `lib` from `installed\x64-windows` to `external\libheif`, and put `heif.dll` and `libde265.dll` next to `photoflare.exe`. If an older vcpkg says there is no `libde265` feature, install `"libheif[core]:x64-windows"` instead.
 
 #### gmic-qt
 ```bash

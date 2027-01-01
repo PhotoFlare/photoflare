@@ -21,8 +21,32 @@
 #include "PaintWidget.h"
 
 #include <QPainter>
-#include <QGraphicsBlurEffect>
-#include <QGraphicsPixmapItem>
+#include <QImage>
+
+namespace {
+
+// Blend two straight-alpha colours by weight (0 = dst, 1 = src).
+// The blend is done in premultiplied space: averaging the RGB channels
+// independently lets transparent black (0,0,0,0) leak into
+// semi-transparent pixels and darkens/saturates them.
+QRgb blendPremultiplied(QRgb src, QRgb dst, float weight)
+{
+    const float srcAlpha = qAlpha(src) / 255.0f;
+    const float dstAlpha = qAlpha(dst) / 255.0f;
+    const float outAlpha = srcAlpha * weight + dstAlpha * (1.0f - weight);
+    if (outAlpha <= 0.0f)
+        return qRgba(0, 0, 0, 0);
+
+    const int r = qBound(0, int((qRed(src) * srcAlpha * weight
+                                  + qRed(dst) * dstAlpha * (1.0f - weight)) / outAlpha + 0.5f), 255);
+    const int g = qBound(0, int((qGreen(src) * srcAlpha * weight
+                                  + qGreen(dst) * dstAlpha * (1.0f - weight)) / outAlpha + 0.5f), 255);
+    const int b = qBound(0, int((qBlue(src) * srcAlpha * weight
+                                  + qBlue(dst) * dstAlpha * (1.0f - weight)) / outAlpha + 0.5f), 255);
+    return qRgba(r, g, b, int(outAlpha * 255.0f + 0.5f));
+}
+
+} // namespace
 
 class BlurToolPrivate
 {
@@ -114,54 +138,87 @@ void BlurTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 
 void BlurTool::onMouseMove(const QPoint &pos)
 {
-    if (m_paintDevice)
-    {
-        const QImage *image = dynamic_cast<QImage*>(m_paintDevice);
-        QPainter painter(m_paintDevice);
+    QImage *image = dynamic_cast<QImage*>(m_paintDevice);
+    if (!image)
+        return;
 
-        QPixmap pixmap(QSize(d->radius,d->radius));
-        pixmap.fill(Qt::transparent);
-        QPainter painterPix(&pixmap);
-        painterPix.setRenderHint(QPainter::Antialiasing);
-        QPen pen = QPen(QBrush(), 0);
+    const int r = d->radius;
+    const int half = r / 2;
+    if (half <= 0)
+        return;
+    const int kernel = 2; // blur radius, as before
+    const int destX = pos.x() - half;
+    const int destY = pos.y() - half;
 
-        for(int i=-d->radius/2; i < d->radius/2; i++)
-        {
-            for(int j=-d->radius/2; j < d->radius/2; j++)
-            {
-                if(pos.x() + i < 0 || pos.y() + j < 0)
-                    continue;
+    // Work on copies in straight-alpha format. The previous implementation
+    // drew falloff-opacity points onto a transparent pixmap, blurred that
+    // (spreading transparent black into the colours) and composited the
+    // result back over the canvas on every mouse move, which pumped the
+    // alpha of semi-transparent pixels up and made light colours look
+    // more saturated the more they were blurred.
+    QImage patch = image->copy(destX, destY, r, r)
+                       .convertToFormat(QImage::Format_ARGB32);
+    const int patchX = qMax(0, destX);
+    const int patchY = qMax(0, destY);
 
-                if(pos.x() + i >= image->width() || pos.y() + j >= image->height())
-                    continue;
+    // Source pixels including a kernel-sized margin around the patch.
+    const QImage source = image->copy(destX - kernel, destY - kernel,
+                                      r + 2 * kernel, r + 2 * kernel)
+                              .convertToFormat(QImage::Format_ARGB32);
+    const int sourceX = qMax(0, destX - kernel);
+    const int sourceY = qMax(0, destY - kernel);
 
-                if(i*i + j*j > d->radius*d->radius/4)
-                    continue;
-                QRgb pixelColor = image->pixel(pos.x() + i, pos.y() + j);
-                if(qAlpha(pixelColor) == 0)
-                    continue;
-                pen.setColor(QColor(pixelColor));
-                painterPix.setPen(pen);
-                painterPix.setOpacity(((float)1 - ((float)(i*i + j*j) / (float)(d->radius*d->radius/4))));
-                painterPix.drawPoint(i+d->radius/2, j+d->radius/2);
+    // pressure 1-10 -> strength 0.05 - 0.50, as before
+    const float strength = d->pressure / 20.0f;
+
+    for (int y = 0; y < patch.height(); ++y) {
+        for (int x = 0; x < patch.width(); ++x) {
+            const int canvasX = patchX + x;
+            const int canvasY = patchY + y;
+            const int dx = canvasX - pos.x();
+            const int dy = canvasY - pos.y();
+            const int distSq = dx * dx + dy * dy;
+            if (distSq > half * half)
+                continue;
+
+            // Premultiplied box average of the neighbourhood, so
+            // transparent pixels dilute alpha without leaking black.
+            float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f, sumA = 0.0f;
+            int count = 0;
+            for (int ky = -kernel; ky <= kernel; ++ky) {
+                for (int kx = -kernel; kx <= kernel; ++kx) {
+                    const int sx = qBound(0, canvasX + kx - sourceX, source.width() - 1);
+                    const int sy = qBound(0, canvasY + ky - sourceY, source.height() - 1);
+                    const QRgb pixel = source.pixel(sx, sy);
+                    const float a = qAlpha(pixel) / 255.0f;
+                    sumR += qRed(pixel) * a;
+                    sumG += qGreen(pixel) * a;
+                    sumB += qBlue(pixel) * a;
+                    sumA += qAlpha(pixel);
+                    ++count;
+                }
             }
+            const float avgA = sumA / count;
+            QRgb blurred = qRgba(0, 0, 0, 0);
+            if (avgA > 0.0f) {
+                blurred = qRgba(qBound(0, int(sumR / count * 255.0f / avgA + 0.5f), 255),
+                                qBound(0, int(sumG / count * 255.0f / avgA + 0.5f), 255),
+                                qBound(0, int(sumB / count * 255.0f / avgA + 0.5f), 255),
+                                int(avgA + 0.5f));
+            }
+
+            const float falloff = 1.0f - float(distSq) / float(half * half);
+            patch.setPixel(x, y, blendPremultiplied(blurred, patch.pixel(x, y),
+                                                    strength * falloff));
         }
-
-        QGraphicsBlurEffect *effect = new QGraphicsBlurEffect();
-        effect->setBlurHints(QGraphicsBlurEffect::QualityHint);
-        effect->setBlurRadius(2.f);
-
-        QGraphicsScene scene;
-        QGraphicsPixmapItem item;
-        item.setPixmap(pixmap);
-        item.setGraphicsEffect(effect);
-        scene.addItem(&item);
-        scene.render(&painterPix, QRectF(), QRectF( 0, 0, d->radius, d->radius));
-
-        painter.setOpacity((float)d->pressure / 20.f);
-        painter.drawPixmap(pos.x()-d->radius/2, pos.y()-d->radius/2, pixmap);
-
-        int half = d->radius / 2 + 1;
-        emit painted(m_paintDevice, QRect(pos, pos).adjusted(-half, -half, half, half));
     }
+
+    // The patch already holds the final pixel values; write it with
+    // CompositionMode_Source instead of compositing over the canvas.
+    QPainter painter(image);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(patchX, patchY, patch);
+    painter.end();
+
+    emit painted(m_paintDevice, QRect(pos, pos).adjusted(-half - 1, -half - 1, half + 1, half + 1));
 }

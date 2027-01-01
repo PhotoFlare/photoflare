@@ -19,10 +19,11 @@
 
 #include "filterworkermp.h"
 #include "FilterManager.h"
-#include <cmath>
+#include <vector>
 #include "omp.h"
 
 #include <QDebug>
+#include <QPainter>
 
 FilterWorkerMP::FilterWorkerMP(QObject *parent) : QObject(parent)
 {
@@ -45,25 +46,27 @@ void FilterWorkerMP::setDoubleVal(double v)
 
 void FilterWorkerMP::process()
 {
-    QImage newImage = currentImage;
     bool errorReported = false;
 
-    int maxThreads = omp_get_max_threads();
-    int w = currentImage.width();
-    int h = currentImage.height();
+    const int w = currentImage.width();
+    const int h = currentImage.height();
+    const int sliceCount = qMax(1, qMin(omp_get_max_threads(), h));
+    // Neighbourhood filters need to see rows beyond their own slice.
+    const int overlap = currentFilter == "oil" ? 8 : 0;
+    std::vector<QImage> results(sliceCount);
 
-    #pragma omp parallel shared(currentImage, newImage, errorReported) firstprivate(maxThreads, w, h)
-{
-    #pragma omp for schedule(dynamic) nowait
-    for(int thread=0;thread<maxThreads;thread++) {
-        int top = std::ceil(h/float(maxThreads))*thread;
-        int bottom = std::min(h,int(std::ceil(h/float(maxThreads))*(thread+1)))-1;
+    // Create the singleton before the threads can race to do it.
+    FilterManager::instance();
 
-//        qDebug() << "iteration: " << thread;
-        QImage currentImageSlice = currentImage.copy(0,top,w,bottom-top);
-//        qDebug() << "args: " << 0 << ", " << top << ", " << w << ", " << bottom;
+    #pragma omp parallel for schedule(dynamic)
+    for(int slice=0;slice<sliceCount;slice++) {
+        const int top = int(qint64(h) * slice / sliceCount);
+        const int bottom = int(qint64(h) * (slice + 1) / sliceCount); // exclusive
+        const int sourceTop = qMax(0, top - overlap);
+        const int sourceBottom = qMin(h, bottom + overlap);
+
+        QImage currentImageSlice = currentImage.copy(0,sourceTop,w,sourceBottom-sourceTop);
         QImage newImageSlice(currentImageSlice);
-//        qDebug() << "current image dims: " +currentImageSlice.height() << ", " << currentImageSlice.width();
 
         // Exceptions must be caught here, not left to escape the omp parallel
         // region (that terminates the whole process instead of being catchable).
@@ -300,16 +303,16 @@ void FilterWorkerMP::process()
             }
         }
 
-        // Setup new image by joining the slices together
-        for(int y=0; y<bottom-top;y++)
-        {
-            int outputY = y+top;
-            for(int x=0;x<w;x++)
-            {
-                newImage.setPixel(x,outputY,newImageSlice.pixel(x,y));
-            }
-        }
+        results[slice] = newImageSlice.copy(0, top - sourceTop, w, bottom - top);
     }
-}
+
+    // Join on one thread; QImage is not safe to write to concurrently.
+    QImage newImage = currentImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter painter(&newImage);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    for(int slice=0;slice<sliceCount;slice++)
+        painter.drawImage(0, int(qint64(h) * slice / sliceCount), results[slice]);
+    painter.end();
+
     emit filterProcessFinished(newImage);
 }

@@ -97,7 +97,7 @@ public:
     // before the lookup tables are applied and repremultiplied after.
     QImage applyLevels(const QImage &image, const LevelsParams params[4]);
     QImage autoContrast(const QImage &image);
-    QImage floodFill(const QImage &image, const QPoint &pos, const QColor &color);
+    QImage floodFill(const QImage &image, const QPoint &pos, const QColor &color, int tolerance);
     QPolygon selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color);
     QImage floodFillOpacity(const QImage &image, const QColor &color, int opacity);
     QImage negative(const QImage &image);

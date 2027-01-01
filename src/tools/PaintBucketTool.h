@@ -21,19 +21,29 @@
 #include "Tool.h"
 
 class MainWindow;
+class PaintBucketToolPrivate;
 
 class PaintBucketTool : public Tool
 {
     Q_OBJECT
 public:
     explicit PaintBucketTool(QObject *parent = nullptr);
+    ~PaintBucketTool() override;
 
     void onMousePress(const QPoint &pos, Qt::MouseButton button) override;
     QCursor getCursor() override;
 
+    void setTolerance(int tolerance);
+    int tolerance() const;
+    void setOpacity(int opacity);
+    int opacity() const;
+
 signals:
     void floodFillPrimaryColor(const QPoint&);
     void floodFillSecondaryColor(const QPoint&);
+
+private:
+    PaintBucketToolPrivate *d;
 };
 
 #endif // PAINTBUCKETTOOL_H

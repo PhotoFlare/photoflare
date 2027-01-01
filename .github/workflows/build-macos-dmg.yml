@@ -32,7 +32,7 @@ jobs:
           arch: ${{ matrix.qt_arch }}
 
       - name: Install build dependencies
-        run: brew install graphicsmagick libomp fftw
+        run: brew install graphicsmagick libomp fftw libheif
 
       # Build the standalone gmic_qt binary the same way as the Linux AppImage
       # workflow, so macOS users get the G'MIC-Qt filter too.
@@ -99,7 +99,7 @@ jobs:
 
       - name: Build photoflare
         run: |
-          qmake CONFIG+=release
+          qmake CONFIG+=release CONFIG+=require_heif
           make -j$(sysctl -n hw.ncpu)
 
       - name: Stage gmic-qt and translations into the app bundle

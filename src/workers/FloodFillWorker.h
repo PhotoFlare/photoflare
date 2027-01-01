@@ -32,6 +32,7 @@ public:
     void setImage(const QImage &image);
     void setPos(const QPoint &pos);
     void setColor(const QColor &color);
+    void setTolerance(int tolerance);
 
 public slots:
     void process();
@@ -43,6 +44,7 @@ private:
     QImage m_image;
     QPoint m_pos;
     QColor m_color;
+    int m_tolerance = 0;
 };
 
 #endif // FLOODFILLWORKER_H
