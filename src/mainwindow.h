@@ -274,7 +274,7 @@ private:
     void addPaintWidget(PaintWidget *widget);
     void addTab(PaintWidget *widget);
     void addChildWindow(PaintWidget *widget);
-    void saveContent();
+    bool saveContent();
     bool saveImage(const QString &fileName, int quality);
     bool handleCloseChildWindow(QMdiSubWindow *subWindow);
     bool handleCloseTabs();

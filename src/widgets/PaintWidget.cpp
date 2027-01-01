@@ -29,6 +29,7 @@
 #include <QGraphicsProxyWidget>
 #include <QGraphicsEffect>
 #include <QImageReader>
+#include <QFileInfo>
 #include <QTimer>
 #include <QtMath>
 
@@ -648,8 +649,7 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
     , d(new PaintWidgetPrivate(this))
     , progressIndicator(nullptr)
 {
-    QStringList list = imagePath.split(".");
-    QString fileNameNoExt = list[1];
+    QString fileNameNoExt = QFileInfo(imagePath).suffix();
 
      QString rawExtensions[] = {
          "ARW",
@@ -708,6 +708,29 @@ PaintWidget::PaintWidget(const QString &imagePath, QWidget *parent)
         }
     } catch (Magick::Exception &) {
         // File format may not support EXIF — silently ignore
+    }
+
+    this->init();
+}
+
+PaintWidget::PaintWidget(const QString &imagePath, const QImage &image, const QByteArray &exif, QWidget *parent)
+    : QGraphicsView(parent)
+    , d(new PaintWidgetPrivate(this))
+    , progressIndicator(nullptr)
+{
+    d->initialize(image);
+    d->imagePath = imagePath;
+    d->exifBlob = exif;
+
+    if (!exif.isEmpty()) {
+        try {
+            // GraphicsMagick may not read the source format, so list the tags from a placeholder.
+            Magick::Image probe(Magick::Geometry(1, 1), Magick::Color("white"));
+            probe.profile("EXIF", Magick::Blob(exif.constData(), static_cast<size_t>(exif.size())));
+            d->exifString = QString::fromStdString(probe.attribute("EXIF:*"));
+        } catch (Magick::Exception &) {
+            // Unparseable EXIF is still preserved on save
+        }
     }
 
     this->init();

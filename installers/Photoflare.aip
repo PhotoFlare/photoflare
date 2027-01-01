@@ -202,6 +202,8 @@
     <ROW Component="qwbmp.dll" ComponentId="{A4197EF2-79E3-4AD0-A06E-F0BBE967F9AB}" Directory_="imageformats_Dir" Attributes="256" KeyPath="qwbmp.dll"/>
     <ROW Component="qwebp.dll" ComponentId="{54D6EFC0-1C85-4500-B07F-7C9275EA1AAF}" Directory_="imageformats_Dir" Attributes="256" KeyPath="qwebp.dll"/>
     <ROW Component="qwindows.dll" ComponentId="{5121C9C1-4980-4305-B917-25EFB28C38B9}" Directory_="platforms_Dir" Attributes="256" KeyPath="qwindows.dll"/>
+    <ROW Component="heif.dll" ComponentId="{7E0E6B2A-3C1D-4F5B-9A7E-2D84C1F6B930}" Directory_="APPDIR" Attributes="256" KeyPath="heif.dll"/>
+    <ROW Component="libde265.dll" ComponentId="{A4C92D17-8B3E-4D60-B1F5-6E2A9C0D7F48}" Directory_="APPDIR" Attributes="256" KeyPath="libde265.dll"/>
     <ROW Component="vcomp140.dll" ComponentId="{6A51B338-3E59-4E74-A07B-641357DEFB27}" Directory_="APPDIR" Attributes="256" KeyPath="vcomp140.dll"/>
     <ROW Component="vcruntime140_1.dll" ComponentId="{FC2E1E26-CCF8-4B49-86E1-B37CE27D2C9C}" Directory_="APPDIR" Attributes="256" KeyPath="vcruntime140_1.dll"/>
   </COMPONENT>
@@ -210,7 +212,7 @@
     <ATTRIBUTE name="CurrentFeature" value="MainProgram"/>
   </COMPONENT>
   <COMPONENT cid="caphyon.advinst.msicomp.MsiFilesComponent">
-    <ROW File="PhotoFlare.exe" Component_="PhotoFlare.exe" FileName="PHOTOF~1.EXE|photoflare.exe" Version="1.7.6.0" Attributes="0" SourcePath="PhotoFlare_Win_AIP\PhotoFlare.exe" SelfReg="false"/>
+    <ROW File="PhotoFlare.exe" Component_="PhotoFlare.exe" FileName="PHOTOF~1.EXE|photoflare.exe" Version="1.7.7.0" Attributes="0" SourcePath="PhotoFlare_Win_AIP\PhotoFlare.exe" SelfReg="false"/>
     <ROW File="CORE_RL_bzlib_.dll" Component_="CORE_RL_bzlib_.dll" FileName="CORE_R~1.DLL|CORE_RL_bzlib_.dll" Attributes="0" SourcePath="PhotoFlare_Win_AIP\CORE_RL_bzlib_.dll" SelfReg="false"/>
     <ROW File="CORE_RL_lcms_.dll" Component_="CORE_RL_lcms_.dll" FileName="CORE_R~2.DLL|CORE_RL_lcms_.dll" Attributes="0" SourcePath="PhotoFlare_Win_AIP\CORE_RL_lcms_.dll" SelfReg="false"/>
     <ROW File="CORE_RL_libxml_.dll" Component_="CORE_RL_libxml_.dll" FileName="CORE_R~3.DLL|CORE_RL_libxml_.dll" Attributes="0" SourcePath="PhotoFlare_Win_AIP\CORE_RL_libxml_.dll" SelfReg="false"/>
@@ -351,6 +353,8 @@
     <ROW File="en.qm" Component_="de.qm" FileName="en.qm" Attributes="0" SourcePath="PhotoFlare_Win_AIP\languages\en.qm" SelfReg="false"/>
     <ROW File="fr.qm" Component_="de.qm" FileName="fr.qm" Attributes="0" SourcePath="PhotoFlare_Win_AIP\languages\fr.qm" SelfReg="false"/>
     <ROW File="nl.qm" Component_="de.qm" FileName="nl.qm" Attributes="0" SourcePath="PhotoFlare_Win_AIP\languages\nl.qm" SelfReg="false"/>
+    <ROW File="heif.dll" Component_="heif.dll" FileName="heif.dll" Attributes="0" SourcePath="PhotoFlare_Win_AIP\heif.dll" SelfReg="false"/>
+    <ROW File="libde265.dll" Component_="libde265.dll" FileName="libde265.dll" Attributes="0" SourcePath="PhotoFlare_Win_AIP\libde265.dll" SelfReg="false"/>
     <ROW File="vcomp140.dll" Component_="vcomp140.dll" FileName="vcomp140.dll" Attributes="0" SourcePath="PhotoFlare_Win_AIP\vcomp140.dll" SelfReg="false"/>
     <ROW File="cs.qm" Component_="de.qm" FileName="cs.qm" Attributes="0" SourcePath="PhotoFlare_Win_AIP\languages\cs.qm" SelfReg="false"/>
     <ROW File="es.qm" Component_="de.qm" FileName="es.qm" Attributes="0" SourcePath="PhotoFlare_Win_AIP\languages\es.qm" SelfReg="false"/>
@@ -770,6 +774,8 @@
     <ROW Feature_="MainProgram" Component_="qwbmp.dll"/>
     <ROW Feature_="MainProgram" Component_="qwebp.dll"/>
     <ROW Feature_="MainProgram" Component_="qwindows.dll"/>
+    <ROW Feature_="MainProgram" Component_="heif.dll"/>
+    <ROW Feature_="MainProgram" Component_="libde265.dll"/>
     <ROW Feature_="MainProgram" Component_="vcomp140.dll"/>
     <ROW Feature_="MainProgram" Component_="APPDIR"/>
     <ROW Feature_="MainProgram" Component_="AI_CustomARPName"/>

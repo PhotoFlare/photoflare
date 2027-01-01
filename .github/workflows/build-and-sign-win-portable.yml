@@ -31,6 +31,18 @@ jobs:
           Copy-Item photoflare-pkg\windows\graphicsmagick-dev\* src\external\GraphicsMagick-1.3.28\ -Recurse -Force
 
       # ------------------------------------------------------------------
+      # HEIC support: decoder only (no x265 encoder)
+      # ------------------------------------------------------------------
+      - name: Install libheif
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install "libheif[core,libde265]:x64-windows"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows"
+          New-Item -ItemType Directory -Path src\external\libheif -Force | Out-Null
+          Copy-Item "$installed\include","$installed\lib" src\external\libheif\ -Recurse -Force
+
+      # ------------------------------------------------------------------
       # 2. Toolchain
       # ------------------------------------------------------------------
       - name: Install Qt
@@ -49,7 +61,7 @@ jobs:
       - name: Build photoflare
         working-directory: src
         run: |
-          qmake photoflare.pro
+          qmake photoflare.pro CONFIG+=require_heif
           nmake
 
       - name: Debug - list build output
@@ -93,6 +105,8 @@ jobs:
           # Third-party deps checked out from photoflare-pkg
           Copy-Item photoflare-pkg\windows\graphicsmagick\* $out\ -Force
           Copy-Item photoflare-pkg\windows\gmic\* $out\ -Force
+          $heifBin = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin"
+          Copy-Item "$heifBin\heif.dll","$heifBin\libde265.dll" $out\ -Force -ErrorAction Stop
 
           # Portable marker file
           New-Item -Path "$out\portable" -ItemType File -Force | Out-Null

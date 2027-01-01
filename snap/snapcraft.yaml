@@ -1,6 +1,6 @@
 name: photoflare
 title: PhotoFlare
-version: 1.7.6
+version: 1.7.7
 summary: PhotoFlare
 description: Simple but powerful Cross Platform image editor
 license: GPL-3.0
@@ -37,6 +37,8 @@ parts:
     build-packages:
       - libgraphicsmagick++-dev
       - libomp-dev
+      - libheif-dev
+      - pkg-config
       - qt6-translations-l10n
       # Qt6Gui links against libGLX/libOpenGL; the SDK snap doesn't ship their
       # .so dev symlinks, so the link step fails with "cannot find -lGLX".
@@ -46,7 +48,7 @@ parts:
     override-build: |
       # PREFIX=/usr so data (translations, icons) lands in $SNAP/usr/share,
       # which is on XDG_DATA_DIRS inside the snap.
-      qmake6 PREFIX=/usr $CRAFT_PART_SRC
+      qmake6 PREFIX=/usr CONFIG+=require_heif $CRAFT_PART_SRC
       make -j$(nproc)
       make install INSTALL_ROOT=$CRAFT_PART_INSTALL
       # The desktop file's themed icon name can't be resolved from the host.
@@ -63,11 +65,15 @@ parts:
       [ -n "$coders" ] && export MAGICK_CODER_MODULE_PATH="$coders"
       filters=$(find "$SNAP/usr/lib" -maxdepth 4 -type d -path '*GraphicsMagick*' -name filters 2>/dev/null | head -n1)
       [ -n "$filters" ] && export MAGICK_FILTER_MODULE_PATH="$filters"
+      heif_plugins=$(find "$SNAP/usr/lib" -maxdepth 3 -type d -path '*libheif/plugins' 2>/dev/null | head -n1)
+      [ -n "$heif_plugins" ] && export LIBHEIF_PLUGIN_PATH="$heif_plugins"
       exec "$SNAP/usr/bin/photoflare" "$@"
       EOF
       chmod +x $CRAFT_PART_INSTALL/bin/photoflare-launch
     stage-packages:
       - libgraphicsmagick++-q16-12t64
+      - libheif1
+      - libheif-plugin-libde265
       - libomp5-18
 
   gmic-qt:

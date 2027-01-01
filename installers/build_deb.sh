@@ -22,7 +22,7 @@
 #
 # Requirements (Ubuntu):
 #   sudo apt-get install -y build-essential dpkg-dev \
-#     libgraphicsmagick++-dev libomp-dev \
+#     libgraphicsmagick++-dev libomp-dev libheif-dev pkg-config \
 #     qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-image-formats-plugins \
 #     qt6-translations-l10n
 #
@@ -60,6 +60,7 @@ if command -v apt-get &>/dev/null; then
     $SUDO apt-get install -y \
         build-essential dpkg-dev \
         libgraphicsmagick++-dev libomp-dev \
+        libheif-dev pkg-config \
         qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-image-formats-plugins \
         qt6-translations-l10n
     if [[ $WITH_GMIC -eq 1 ]]; then
@@ -102,7 +103,7 @@ STAGING_DIR="${BUILD_DIR}/staging"
 rm -rf "$BUILD_DIR"
 mkdir -p "$STAGING_DIR"
 
-"$QMAKE" CONFIG+=release CONFIG+=packaging PREFIX=/usr
+"$QMAKE" CONFIG+=release CONFIG+=packaging CONFIG+=require_heif PREFIX=/usr
 make -j"$(nproc)"
 make install INSTALL_ROOT="$STAGING_DIR"
 echo ""

@@ -24,6 +24,41 @@
             ]
         },
         {
+            "name": "libde265",
+            "buildsystem": "cmake-ninja",
+            "config-opts": [
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DENABLE_SDL=OFF"
+            ],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz",
+                    "sha256": "554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905"
+                }
+            ]
+        },
+        {
+            "name": "libheif",
+            "buildsystem": "cmake-ninja",
+            "config-opts": [
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DWITH_LIBDE265=ON",
+                "-DWITH_X265=OFF",
+                "-DWITH_EXAMPLES=OFF",
+                "-DWITH_GDK_PIXBUF=OFF",
+                "-DENABLE_PLUGIN_LOADING=OFF",
+                "-DBUILD_TESTING=OFF"
+            ],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz",
+                    "sha256": "f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475"
+                }
+            ]
+        },
+        {
             "name": "fftw3",
             "buildsystem": "autotools",
             "config-opts": [
@@ -76,7 +111,8 @@
             "buildsystem": "qmake",
             "config-opts": [
                 "INCLUDEPATH+=/app/include/GraphicsMagick",
-                "LIBS+=-L/app/lib"
+                "LIBS+=-L/app/lib",
+                "CONFIG+=require_heif"
             ],
             "sources": [
                 {
