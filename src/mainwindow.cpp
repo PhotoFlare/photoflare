@@ -27,6 +27,7 @@
 #include <QVBoxLayout>
 #include <QMdiSubWindow>
 #include <QPainterPath>
+#include <QPointer>
 #include <QtPrintSupport/QPrinter>
 #include <QtPrintSupport/QPrintDialog>
 #include <QThread>
@@ -44,6 +45,7 @@
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
 
+#include "HeifLoader.h"
 #include "./tools/PaintBrushTool.h"
 #include "./tools/PaintBrushAdvTool.h"
 #include "./tools/ColourPickerTool.h"
@@ -89,6 +91,7 @@
 #include "dialogs/outerframedialog.h"
 #include "dialogs/dropshadowdialog.h"
 #include "dialogs/huedialog.h"
+#include "dialogs/levelsdialog.h"
 #include "dialogs/compressiondialog.h"
 #include "dialogs/transparentdialog.h"
 #include "dialogs/batchdialog.h"
@@ -429,7 +432,7 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
     connect(worker, &FilterWorker::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget, postProcess, original](QImage image) {
+    connect(worker, &FilterWorker::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), postProcess, original](QImage image) {
         if (widget) {
             applyFilteredImage(widget, original, image);
             if (postProcess)
@@ -464,7 +467,7 @@ void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
     connect(worker, &FilterWorkerMP::filterError, this, [this](const QString &message) {
         showError(message);
     });
-    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget, original](QImage image) {
+    connect(worker, &FilterWorkerMP::filterProcessFinished, this, [this, widget = QPointer<PaintWidget>(widget), original](QImage image) {
         if (widget) {
             applyFilteredImage(widget, original, image);
             widget->setEnabled(true);
@@ -646,9 +649,11 @@ void MainWindow::showFilterDialog(IFilterPlugin* plugin)
 
     connect(thread, &QThread::started, worker, &PluginFilterWorker::process);
     connect(worker, &PluginFilterWorker::filterProcessFinished,
-            this, [this, w, original](QImage image) {
-        applyFilteredImage(w, original, image);
-        w->setEnabled(true);
+            this, [this, w = QPointer<PaintWidget>(w), original](QImage image) {
+        if (w) {
+            applyFilteredImage(w, original, image);
+            w->setEnabled(true);
+        }
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &PluginFilterWorker::filterProcessFinished,
@@ -731,9 +736,10 @@ void MainWindow::on_actionOpen_triggered()
 {
     const QString filters =
         tr("Image Files") +
-        "(*.png *.PNG *.jpg *.jpeg *.JPG *.JPEG *.gif *.GIF *.tif *.tiff *.TIF *.TIFF *.bmp *.BMP *.ico *.ICO *.pbm *.PBM *.pgm *.PGM *.ppm *.PPM *.webp);;"
+        "(*.png *.PNG *.jpg *.jpeg *.JPG *.JPEG *.heic *.HEIC *.heif *.HEIF *.hif *.HIF *.gif *.GIF *.tif *.tiff *.TIF *.TIFF *.bmp *.BMP *.ico *.ICO *.pbm *.PBM *.pgm *.PGM *.ppm *.PPM *.webp);;"
         "PNG(*.png *.PNG);;"
         "JPEG(*.jpg *.jpeg *.JPG *.JPEG);;"
+        "HEIC(*.heic *.HEIC *.heif *.HEIF *.hif *.HIF);;"
         "GIF(*.gif *.GIF);;"
         "TIFF(*.tif *.tiff *.TIF *.TIFF);;"
         "BMP(*.bmp *.BMP);;"
@@ -786,7 +792,8 @@ void MainWindow::on_actionOpen_triggered()
             previewLabel->setText(QObject::tr("No Preview"));
             return;
         }
-        QPixmap pixmap(path);
+        const QPixmap pixmap = HeifLoader::isHeif(path) ? QPixmap::fromImage(HeifLoader::load(path))
+                                                        : QPixmap(path);
         if (!pixmap.isNull()) {
             previewLabel->setPixmap(
                 pixmap.scaled(previewLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -836,7 +843,8 @@ QString MainWindow::prepareFile(const QString& fileName)
     QImageReader reader(fileName);
     reader.setDecideFormatFromContent(true); // Autodetect file type without depending on extension
 
-    if(!fileTypeSupported(reader.supportedImageFormats(),reader.format()))
+    if(!fileTypeSupported(reader.supportedImageFormats(),reader.format())
+            || reader.read().isNull())
     {
         newFileName = "";
         showError(tr("Please open a valid image file"));
@@ -850,6 +858,21 @@ void MainWindow::openFile(const QString& fileName)
     if(!fileExists(fileName))
     {
         showError(tr("Image does not exist at this file path"));
+    }
+    else if (HeifLoader::isHeif(fileName))
+    {
+        QByteArray exif;
+        QString error;
+        const QImage image = HeifLoader::load(fileName, &exif, &error);
+        if (image.isNull())
+        {
+            showError(tr("Please open a valid image file") + "\n\n" + error);
+            return;
+        }
+
+        addPaintWidget(new PaintWidget(fileName, image, exif));
+        SETTINGS->addRecentFile(fileName);
+        updateRecentFilesMenu();
     }
     else
     {
@@ -979,8 +1002,13 @@ void MainWindow::on_actionSave_As_triggered()
                 }
             }
         }
-        if (defaultFilter.isEmpty() && SETTINGS->getSaveFormatEnabled())
-            defaultFilter = filters.at(SETTINGS->getSaveFormat().toInt());
+        const int saveFormatIndex = SETTINGS->getSaveFormat().toInt();
+        if (defaultFilter.isEmpty() && SETTINGS->getSaveFormatEnabled()
+                && saveFormatIndex >= 0 && saveFormatIndex < filters.size())
+            defaultFilter = filters.at(saveFormatIndex);
+        // HEIC is read-only, so suggest JPEG for iPhone photos.
+        if (defaultFilter.isEmpty() && HeifLoader::hasHeifSuffix(widget->imagePath()))
+            defaultFilter = filters.at(1);
 
         // Get fileName from the dialog
         QString fileName = QFileDialog::getSaveFileName(this, tr("Save File"),
@@ -1059,19 +1087,27 @@ void MainWindow::on_actionSave_As_triggered()
     }
 }
 
-void MainWindow::saveContent()
+bool MainWindow::saveContent()
 {
-    QString currentFileName = ui->mdiArea->currentSubWindow()->windowTitle();
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (!widget)
+        return false;
 
-    if(currentFileName.contains(untitledTabName() + " [*]"))
+    // HEIC is read-only, so saving one goes through Save As.
+    if (widget->imagePath().isEmpty() || HeifLoader::hasHeifSuffix(widget->imagePath()))
     {
         on_actionSave_As_triggered();
+        return !ui->mdiArea->currentSubWindow()->isWindowModified();
     }
-    else
+
+    if (!saveImage(widget->imagePath(),-1))
     {
-        saveImage(currentFileName.mid(0,currentFileName.length() - 4),-1);
-        ui->mdiArea->currentSubWindow()->setWindowModified(false);
+        showError(tr("Unable to save image."));
+        return false;
     }
+
+    ui->mdiArea->currentSubWindow()->setWindowModified(false);
+    return true;
 }
 
 bool MainWindow::saveImage(const QString &fileName, int quality)
@@ -1183,7 +1219,7 @@ void MainWindow::on_actionImage_properties_triggered()
             dialog.setDate(QString("%1").arg(fileInfo.lastModified().toString("dd/MM/yyyy hh:mm")));
 
             QImageReader reader(widget->imagePath());
-            dialog.setFileType(reader.format());
+            dialog.setFileType(HeifLoader::isHeif(widget->imagePath()) ? QByteArray("heic") : reader.format());
         }
         dialog.setColorCount(widget->image());
         dialog.setSize(widget->image().size());
@@ -1772,6 +1808,22 @@ void MainWindow::onHuePreviewChanged(QImage image, bool colorize, QColor color, 
     else
     {
         dlg->setPreviewImage(FilterManager::instance()->hue(image, degrees));
+    }
+}
+
+void MainWindow::on_actionLevels_triggered()
+{
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (widget)
+    {
+        LevelsDialog dlg(this, widget->image());
+        if (dlg.exec() && !dlg.isIdentity())
+        {
+            FilterManager::LevelsParams params[4];
+            dlg.levelsParams(params);
+            applyFilteredImage(widget, widget->image(),
+                               FilterManager::instance()->applyLevels(widget->image(), params));
+        }
     }
 }
 
@@ -2437,6 +2489,14 @@ void MainWindow::on_actionAutomate_Batch_triggered()
 
 void MainWindow::batchProcess_fileProcessFinished(QString file, QImage image)
 {
+    if (QFileInfo::exists(file)
+            && QMessageBox::question(this, tr("Overwrite File"),
+                   tr("%1 already exists. Overwrite it?").arg(file),
+                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+    {
+        return;
+    }
+
     addPaintWidget(createPaintWidget(image.size(),Qt::white));
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
@@ -2446,9 +2506,13 @@ void MainWindow::batchProcess_fileProcessFinished(QString file, QImage image)
 
     if(saveImage(file,-1))
     {
+        if (widget)
+            widget->setImagePath(file);
+        ui->mdiArea->currentSubWindow()->setWindowTitle(file + " [*]");
         ui->mdiArea->currentSubWindow()->setWindowModified(false);
-        ui->mdiArea->currentSubWindow()->setWindowTitle(file);
     }
+    else
+        showError(tr("Unable to save image."));
 }
 
 void MainWindow::batchProcess_batchProgress(int index,int total)
@@ -2884,6 +2948,18 @@ void MainWindow::on_toolButtonPaintBucket_clicked()
         widget->setPaintTool(PAINT_BUCKET);
 }
 
+static bool isOutsideSelection(const QPolygon &sel, const QPoint &pos)
+{
+    if (sel.isEmpty())
+        return false;
+
+    QPainterPath inside;
+    inside.addPolygon(sel);
+    inside.closeSubpath();
+    // Test the pixel centre, as the selection outline runs along pixel corners
+    return !inside.contains(QPointF(pos) + QPointF(0.5, 0.5));
+}
+
 void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
 {
     const QColor color = ui->colorBoxWidget->primaryColor();
@@ -2893,6 +2969,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
 
     const QImage snapshot = widget->image();
     const QPolygon sel = widget->selection();
+    if (isOutsideSelection(sel, pos))
+        return;
 
     QThread *thread = new QThread();
     FloodFillWorker *worker = new FloodFillWorker();
@@ -2902,7 +2980,7 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget, snapshot, sel](QImage filled) {
+    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
         if (!sel.isEmpty()) {
             QPainterPath inside;
             inside.addPolygon(sel);
@@ -2914,7 +2992,8 @@ void MainWindow::onFloodFillPrimaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        widget->setImage(filled);
+        if (widget)
+            widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
@@ -2934,6 +3013,8 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
 
     const QImage snapshot = widget->image();
     const QPolygon sel = widget->selection();
+    if (isOutsideSelection(sel, pos))
+        return;
 
     QThread *thread = new QThread();
     FloodFillWorker *worker = new FloodFillWorker();
@@ -2943,7 +3024,7 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &FloodFillWorker::process);
-    connect(worker, &FloodFillWorker::finished, this, [this, widget, snapshot, sel](QImage filled) {
+    connect(worker, &FloodFillWorker::finished, this, [this, widget = QPointer<PaintWidget>(widget), snapshot, sel](QImage filled) {
         if (!sel.isEmpty()) {
             QPainterPath inside;
             inside.addPolygon(sel);
@@ -2955,7 +3036,8 @@ void MainWindow::onFloodFillSecondaryColor(const QPoint& pos)
             p.drawImage(0, 0, filled);
             filled = result;
         }
-        widget->setImage(filled);
+        if (widget)
+            widget->setImage(filled);
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &FloodFillWorker::finished, thread, &QThread::quit);
@@ -3362,7 +3444,9 @@ bool MainWindow::handleCloseChildWindow(QMdiSubWindow *subWindow)
         }
         else if (buttonCode == QMessageBox::Yes)
         {
-            saveContent();
+            // Keep the image open if the save failed or was cancelled.
+            if (!saveContent())
+                return true;
         }
     }
     subWindow->setWindowModified(false);
@@ -3785,7 +3869,6 @@ void MainWindow::disableUnimplementedActions(bool hide)
         ui->actionHue_Saturation->setVisible(false);
         ui->actionInformation->setVisible(false);
         ui->actionInvert->setVisible(false);
-        ui->actionLevels->setVisible(false);
         ui->actionLoad_shape->setVisible(false);
         ui->actionManual_settings->setVisible(false);
         ui->actionMore_highlights->setVisible(false);

@@ -31,6 +31,11 @@
 #include <QGraphicsScene>
 #include <QGraphicsPixmapItem>
 #include <QColorSpace>
+#include <QHash>
+#include <QVector>
+#include <climits>
+#include <cmath>
+#include <utility>
 
 //#include <QElapsedTimer>
 
@@ -732,6 +737,90 @@ QImage FilterManager::autoLevels(const QImage &image)
     return modifiedImage;
 }
 
+namespace {
+
+// Builds one channel's 256-entry Levels lookup table:
+//   t   = clamp((v - inputBlack) / (inputWhite - inputBlack), 0, 1)
+//   t   = t ^ (1 / gamma)
+//   out = outputBlack + t * (outputWhite - outputBlack)
+void buildLevelsLut(const FilterManager::LevelsParams &params, unsigned char lut[256])
+{
+    const int inputBlack = qBound(0, params.inputBlack, 254);
+    const int inputWhite = qBound(inputBlack + 1, params.inputWhite, 255);
+    const int outputBlack = qBound(0, params.outputBlack, 255);
+    const int outputWhite = qBound(0, params.outputWhite, 255);
+    const double gamma = (params.gamma > 0.0) ? params.gamma : 1.0;
+    const double range = static_cast<double>(inputWhite - inputBlack);
+
+    for (int v = 0; v < 256; ++v) {
+        double t = (v - inputBlack) / range;
+        t = qBound(0.0, t, 1.0);
+        t = std::pow(t, 1.0 / gamma);
+        const double out = outputBlack + t * (outputWhite - outputBlack);
+        lut[v] = static_cast<unsigned char>(qBound(0, qRound(out), 255));
+    }
+}
+
+} // namespace
+
+QImage FilterManager::applyLevels(const QImage &image, const LevelsParams params[4])
+{
+    if (image.isNull() || !params)
+        return image;
+
+    // Compose the RGB master table (params[0]) with each channel's own
+    // table (params[1..3]): channel first passes through the master.
+    unsigned char masterLut[256];
+    buildLevelsLut(params[0], masterLut);
+    unsigned char lut[3][256];
+    for (int c = 0; c < 3; ++c) {
+        unsigned char channelLut[256];
+        buildLevelsLut(params[c + 1], channelLut);
+        for (int v = 0; v < 256; ++v)
+            lut[c][v] = channelLut[masterLut[v]];
+    }
+
+    const bool hasAlpha = image.hasAlphaChannel();
+    QImage result = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int a = qAlpha(pixel);
+            if (a == 0) {
+                // Fully transparent: colour is undefined, keep it empty
+                // and preserve the alpha exactly.
+                line[x] = qRgba(0, 0, 0, 0);
+                continue;
+            }
+            // Unpremultiply so the tables see the real colour, apply
+            // them, then repremultiply. Alpha itself is untouched.
+            int r = qRed(pixel);
+            int g = qGreen(pixel);
+            int b = qBlue(pixel);
+            if (a != 255) {
+                r = qMin(255, (r * 255 + a / 2) / a);
+                g = qMin(255, (g * 255 + a / 2) / a);
+                b = qMin(255, (b * 255 + a / 2) / a);
+            }
+            r = lut[0][r];
+            g = lut[1][g];
+            b = lut[2][b];
+            if (a != 255) {
+                r = (r * a + 127) / 255;
+                g = (g * a + 127) / 255;
+                b = (b * a + 127) / 255;
+            }
+            line[x] = qRgba(r, g, b, a);
+        }
+    }
+
+    if (!hasAlpha)
+        result = result.convertToFormat(QImage::Format_RGB32);
+    return result;
+}
+
 QImage FilterManager::autoContrast(const QImage &image)
 {
     Magick::Image *magickImage = d->fromQtImage(image);
@@ -764,61 +853,142 @@ QImage FilterManager::floodFill(const QImage &image, const QPoint &pos, const QC
 
 QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color)
 {
-    //RAII - magickImage will be deleted automatically after func return
-    QScopedPointer<Magick::Image> magickImage( d->fromQtImage(image) );
-    QScopedPointer<Magick::Image> magickImage2( d->fromQtImage(image) );
+    if (image.isNull() || !image.rect().contains(pos))
+        return QPolygon();
 
-    //Workaround to make it work on black color. May be it could be done more gracefully
-    bool changeStartColor = (QColor(image.pixel(pos)) == QColor("black")) ? true : false;
+    const QImage img = image.convertToFormat(QImage::Format_ARGB32);
+    const int w = img.width();
+    const int h = img.height();
+    const QRgb target = img.pixel(pos);
 
-    Magick::Color targetColor = magickImage->pixelColor(pos.x(), pos.y());
+    // Tolerance is a percentage, applied as an RGBA distance from the clicked colour
+    const double maxDist = qBound(0, tolerance, 100) / 100.0 * 255.0;
+    const double maxDist2 = maxDist * maxDist;
+    auto matches = [&](QRgb px) {
+        const int dr = qRed(px) - qRed(target);
+        const int dg = qGreen(px) - qGreen(target);
+        const int db = qBlue(px) - qBlue(target);
+        const int da = qAlpha(px) - qAlpha(target);
+        return dr * dr + dg * dg + db * db + da * da <= maxDist2;
+    };
 
-    if(changeStartColor)
-        magickImage->opaque(Magick::ColorRGB(0, 0, 0), Magick::ColorRGB(0.01f, 0, 0));
+    QVector<char> mask(w * h, 0);
+    if (color) {
+        for (int y = 0; y < h; ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+            for (int x = 0; x < w; ++x)
+                if (matches(line[x]))
+                    mask[y * w + x] = 1;
+        }
+    } else {
+        QVector<int> stack;
+        stack.append(pos.y() * w + pos.x());
+        mask[pos.y() * w + pos.x()] = 1;
+        while (!stack.isEmpty()) {
+            const int idx = stack.takeLast();
+            const int x = idx % w;
+            const int y = idx / w;
+            const int neighbours[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+            for (const auto &n : neighbours) {
+                const int nx = n[0], ny = n[1];
+                if (nx < 0 || nx >= w || ny < 0 || ny >= h)
+                    continue;
+                const int nidx = ny * w + nx;
+                if (!mask[nidx] && matches(img.pixel(nx, ny))) {
+                    mask[nidx] = 1;
+                    stack.append(nidx);
+                }
+            }
+        }
+    }
 
-    magickImage->colorFuzz((double)tolerance / 100.0 * MaxRGBDouble);
-    magickImage->floodFillColor(pos.x(), pos.y(), Magick::ColorRGB(0,0,0));
+    auto selected = [&](int x, int y) {
+        return x >= 0 && x < w && y >= 0 && y < h && mask[y * w + x];
+    };
+
+    // Trace the mask boundary along pixel corners, keeping the selection on the right of each edge
+    const int vw = w + 1;
+    QHash<int, QVector<int>> outgoing;
+    QVector<int> starts;
+    auto addEdge = [&](int x1, int y1, int x2, int y2) {
+        const int from = y1 * vw + x1;
+        outgoing[from].append(y2 * vw + x2);
+        starts.append(from);
+    };
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            if (!selected(x, y))
+                continue;
+            if (!selected(x, y - 1)) addEdge(x, y, x + 1, y);
+            if (!selected(x + 1, y)) addEdge(x + 1, y, x + 1, y + 1);
+            if (!selected(x, y + 1)) addEdge(x + 1, y + 1, x, y + 1);
+            if (!selected(x - 1, y)) addEdge(x, y + 1, x, y);
+        }
+    }
 
     QPolygon polygon;
-    for(unsigned int j=0; j<magickImage->rows(); j++)
-    {
-        bool marked = false;
-        for(unsigned int i=0; i<magickImage->columns(); i++)
-        {
-            if(color && magickImage->pixelColor(i,j) == targetColor)
-            {
-                magickImage->floodFillColor(i, j, Magick::ColorRGB(0,0,0));
-            }
+    int loopCount = 0;
+    // Walking starts once is linear; repeatedly asking the shrinking hash for begin() is not
+    for (const int start : std::as_const(starts)) {
+        if (!outgoing.contains(start))
+            continue;
 
-            if((i == magickImage->columns() - 1) && marked)
-                marked = false;
+        QPolygon loop;
+        int cur = start;
+        do {
+            loop.append(QPoint(cur % vw, cur / vw));
+            QVector<int> &edges = outgoing[cur];
+            const int next = edges.takeLast();
+            if (edges.isEmpty())
+                outgoing.remove(cur);
+            cur = next;
+        } while (cur != start);
 
-            if( (magickImage->pixelColor(i,j) == Magick::ColorRGB (0, 0, 0) && !marked) || (magickImage->pixelColor(i,j) != Magick::ColorRGB(0, 0, 0) && marked) )
-            {
-                polygon<<QPoint(i,j);
-                break;
+        // Drop collinear vertices
+        if (loop.size() > 2) {
+            QPolygon simplified;
+            for (int i = 0; i < loop.size(); ++i) {
+                const QPoint prev = loop[(i + loop.size() - 1) % loop.size()];
+                const QPoint here = loop[i];
+                const QPoint next = loop[(i + 1) % loop.size()];
+                if (here - prev != next - here)
+                    simplified.append(here);
             }
+            if (simplified.size() >= 3)
+                loop = simplified;
+        }
+
+        ++loopCount;
+        if (polygon.isEmpty()) {
+            polygon = loop;
+        } else {
+            // Join holes and separate regions with a bridge walked both ways,
+            // which cancels out under the odd-even fill rule
+            const QPoint anchor = polygon.first();
+            int nearest = 0;
+            int nearestDist = INT_MAX;
+            for (int i = 0; i < loop.size(); ++i) {
+                const QPoint delta = loop[i] - anchor;
+                const int dist = delta.x() * delta.x() + delta.y() * delta.y();
+                if (dist < nearestDist) {
+                    nearestDist = dist;
+                    nearest = i;
+                }
+            }
+            polygon.append(anchor);
+            for (int i = 0; i < loop.size(); ++i)
+                polygon.append(loop[(nearest + i) % loop.size()]);
+            polygon.append(loop[nearest]);
+            polygon.append(anchor);
         }
     }
 
-    for(int j=magickImage->rows(); j>0; j--)
-    {
-        bool marked = false;
-        for(unsigned int i=magickImage->columns(); i>0; i--)
-        {
-            if((i == magickImage->columns() - 1) && marked)
-                marked = false;
-
-            if((magickImage->pixelColor(i,j) == Magick::ColorRGB(0, 0, 0) && !marked) || (magickImage->pixelColor(i,j) != Magick::ColorRGB(0, 0, 0) && marked) )
-            {
-                polygon<<QPoint(i,j);
-                break;
-            }
-        }
+    // A plain rectangle uses the same inclusive corners as the Rectangle tool,
+    // so that copy and crop take exactly the selected pixels
+    if (loopCount == 1 && polygon.size() == 4) {
+        const QRect bounds = polygon.boundingRect();
+        return QPolygon(QRect(bounds.topLeft(), bounds.bottomRight() - QPoint(1, 1)));
     }
-
-    if(changeStartColor)
-        magickImage->opaque(Magick::ColorRGB(0.01f, 0, 0), Magick::ColorRGB(0, 0, 0));
 
     return polygon;
 }

@@ -58,7 +58,40 @@ macx {
   ICON = $$PWD/assets/macos/photoflare.icns
 }
 
+# HEIC/HEIF (iPhone photos) through libheif. Optional for local builds;
+# release builds pass CONFIG+=require_heif so it cannot be silently left out.
+win32 {
+    LIBHEIF_DIR = $$PWD/external/libheif
+    exists($$LIBHEIF_DIR/include/libheif/heif.h) {
+        INCLUDEPATH += $$LIBHEIF_DIR/include
+        LIBS += -L$$LIBHEIF_DIR/lib -lheif
+        CONFIG += has_heif
+    }
+}
+linux|hurd {
+    CONFIG += link_pkgconfig
+    packagesExist(libheif) {
+        PKGCONFIG += libheif
+        CONFIG += has_heif
+    }
+}
+macx {
+    HEIF_PREFIX = $$system(brew --prefix libheif 2>/dev/null)
+    exists($$HEIF_PREFIX/include/libheif/heif.h) {
+        INCLUDEPATH += $$HEIF_PREFIX/include
+        LIBS += -L$$HEIF_PREFIX/lib -lheif
+        CONFIG += has_heif
+    }
+}
+has_heif {
+    DEFINES += PHOTOFLARE_HEIF
+} else {
+    require_heif: error("libheif not found, but CONFIG+=require_heif was set")
+    message("libheif not found - building without HEIC/HEIF support")
+}
+
 SOURCES += src/main.cpp \
+    src/HeifLoader.cpp \
     src/SingleInstance.cpp \
     src/mainwindow.cpp \
     src/dialogs/aboutdialog.cpp \
@@ -70,6 +103,7 @@ SOURCES += src/main.cpp \
     src/dialogs/transparentdialog.cpp \
     src/dialogs/imagepropertiesdialog.cpp \
     src/dialogs/huedialog.cpp \
+    src/dialogs/levelsdialog.cpp \
     src/dialogs/outerframedialog.cpp \
     src/dialogs/compressiondialog.cpp \
     src/dialogs/plugindialog.cpp \
@@ -117,6 +151,7 @@ SOURCES += src/main.cpp \
     src/dialogs/dropshadowdialog.cpp
 
 HEADERS += src/mainwindow.h \
+    src/HeifLoader.h \
     src/SingleInstance.h \
     src/plugins/AppContext.h \
     src/plugins/IPhotoflarePlugin.h \
@@ -130,6 +165,7 @@ HEADERS += src/mainwindow.h \
     src/dialogs/transparentdialog.h \
     src/dialogs/imagepropertiesdialog.h \
     src/dialogs/huedialog.h \
+    src/dialogs/levelsdialog.h \
     src/dialogs/outerframedialog.h \
     src/dialogs/compressiondialog.h \
     src/dialogs/plugindialog.h \

@@ -213,6 +213,7 @@ private slots:
     void batchProcess_fileProcessFinished(QString file, QImage image);
     void batchProcess_batchProgress(int index,int total);
     void on_actionHue_variation_triggered();
+    void on_actionLevels_triggered();
     void onHuePreviewChanged(QImage image, bool colorize, QColor color, int degrees);
     void onPreviewTransparent(QColor color, int tolerance);
     void onTransparentFinished();
@@ -274,7 +275,7 @@ private:
     void addPaintWidget(PaintWidget *widget);
     void addTab(PaintWidget *widget);
     void addChildWindow(PaintWidget *widget);
-    void saveContent();
+    bool saveContent();
     bool saveImage(const QString &fileName, int quality);
     bool handleCloseChildWindow(QMdiSubWindow *subWindow);
     bool handleCloseTabs();
