@@ -54,7 +54,8 @@ public:
         // With no profile, GraphicsMagick reads the PNG as plain RGBColorspace.
         // Convert to sRGB first so wide-gamut images keep their colours
         // once the profile is stripped below.
-        QImage stripped = image.convertToColorSpace(QColorSpace(QColorSpace::SRgb));
+        QImage stripped = image;
+        stripped.convertToColorSpace(QColorSpace(QColorSpace::SRgb));
         stripped.setColorSpace(QColorSpace());
 
         if (!stripped.save(&buffer, "PNG"))
