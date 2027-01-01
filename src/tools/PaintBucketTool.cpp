@@ -21,19 +21,54 @@
 #include "../mainwindow.h"
 #include "../widgets/PaintWidget.h"
 
+class PaintBucketToolPrivate
+{
+public:
+    int tolerance = 0;
+    int opacity = 100;
+};
+
 PaintBucketTool::PaintBucketTool(QObject *parent)
-    : Tool(parent){}
+    : Tool(parent), d(new PaintBucketToolPrivate){}
+
+PaintBucketTool::~PaintBucketTool()
+{
+    delete d;
+}
+
+void PaintBucketTool::setTolerance(int tolerance)
+{
+    d->tolerance = tolerance;
+}
+
+int PaintBucketTool::tolerance() const
+{
+    return d->tolerance;
+}
+
+void PaintBucketTool::setOpacity(int opacity)
+{
+    d->opacity = opacity;
+}
+
+int PaintBucketTool::opacity() const
+{
+    return d->opacity;
+}
 
 void PaintBucketTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 {
-    QPoint newPos(pos.x()-1,pos.y()+1);
+    const QImage *image = dynamic_cast<QImage*>(m_paintDevice);
+    if (!image || !image->rect().contains(pos))
+        return;
+
     switch(button)
     {
         case Qt::LeftButton:
-            emit floodFillPrimaryColor(newPos);
+            emit floodFillPrimaryColor(pos);
             break;
         case Qt::RightButton:
-            emit floodFillSecondaryColor(newPos);
+            emit floodFillSecondaryColor(pos);
             break;
         default:
             break;
@@ -42,5 +77,6 @@ void PaintBucketTool::onMousePress(const QPoint &pos, Qt::MouseButton button)
 
 QCursor PaintBucketTool::getCursor()
 {
-    return QCursor(QPixmap (QString(":/cursors/assets/cursors/bucket.png")));
+    // Hotspot is the bottom of the paint drip in the 24x24 icon.
+    return QCursor(QPixmap (QString(":/cursors/assets/cursors/bucket.png")), 4, 21);
 }

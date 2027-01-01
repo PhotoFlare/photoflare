@@ -863,34 +863,16 @@ QImage FilterManager::autoContrast(const QImage &image)
     return modifiedImage;
 }
 
-QImage FilterManager::floodFill(const QImage &image, const QPoint &pos, const QColor &color)
+// Marks the pixels of a 32-bit image which match the colour at pos, either
+// everywhere in the image or only those connected to pos
+static QVector<char> matchMask(const QImage &img, const QPoint &pos, int tolerance, bool everywhere)
 {
-    //RAII - magickImage will be deleted automatically after func return
-    QScopedPointer<Magick::Image> magickImage( d->fromQtImage(image) );
-
-    //Workaround to make it work on black color. May be it could be done more gracefully
-    bool changeStartColor = (QColor(image.pixel(pos)) == QColor("black")) ? true : false;
-
-    if(changeStartColor)
-        magickImage->opaque(Magick::ColorRGB(0, 0, 0), Magick::ColorRGB(0.01f, 0, 0));
-
-    magickImage->floodFillColor(pos.x(), pos.y(), Magick::ColorRGB(color.redF(), color.greenF(), color.blueF()));
-
-    if(changeStartColor)
-        magickImage->opaque(Magick::ColorRGB(0.01f, 0, 0), Magick::ColorRGB(0, 0, 0));
-
-    return d->toQtImage(magickImage.data());
-}
-
-QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color)
-{
-    if (image.isNull() || !image.rect().contains(pos))
-        return QPolygon();
-
-    const QImage img = image.convertToFormat(QImage::Format_ARGB32);
     const int w = img.width();
     const int h = img.height();
-    const QRgb target = img.pixel(pos);
+    auto pixelAt = [&](int x, int y) {
+        return reinterpret_cast<const QRgb *>(img.constScanLine(y))[x];
+    };
+    const QRgb target = pixelAt(pos.x(), pos.y());
 
     // Tolerance is a percentage, applied as an RGBA distance from the clicked colour
     const double maxDist = qBound(0, tolerance, 100) / 100.0 * 255.0;
@@ -904,11 +886,10 @@ QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int t
     };
 
     QVector<char> mask(w * h, 0);
-    if (color) {
+    if (everywhere) {
         for (int y = 0; y < h; ++y) {
-            const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
             for (int x = 0; x < w; ++x)
-                if (matches(line[x]))
+                if (matches(pixelAt(x, y)))
                     mask[y * w + x] = 1;
         }
     } else {
@@ -925,13 +906,54 @@ QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int t
                 if (nx < 0 || nx >= w || ny < 0 || ny >= h)
                     continue;
                 const int nidx = ny * w + nx;
-                if (!mask[nidx] && matches(img.pixel(nx, ny))) {
+                if (!mask[nidx] && matches(pixelAt(nx, ny))) {
                     mask[nidx] = 1;
                     stack.append(nidx);
                 }
             }
         }
     }
+
+    return mask;
+}
+
+QImage FilterManager::floodFill(const QImage &image, const QPoint &pos, const QColor &color, int tolerance)
+{
+    if (image.isNull() || !image.rect().contains(pos))
+        return image;
+
+    // Premultiplied, so that all fully transparent pixels compare as equal
+    const QVector<char> mask = matchMask(image.convertToFormat(QImage::Format_ARGB32_Premultiplied), pos, tolerance, false);
+
+    QImage result = image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+    const QRgb src = qPremultiply(color.rgba());
+    const int inverse = 255 - qAlpha(src);
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            if (!mask[y * result.width() + x])
+                continue;
+            // Blend the fill colour over the pixel according to its opacity
+            const QRgb dst = qPremultiply(line[x]);
+            line[x] = qUnpremultiply(qRgba(qRed(src) + (qRed(dst) * inverse + 127) / 255,
+                                           qGreen(src) + (qGreen(dst) * inverse + 127) / 255,
+                                           qBlue(src) + (qBlue(dst) * inverse + 127) / 255,
+                                           qAlpha(src) + (qAlpha(dst) * inverse + 127) / 255));
+        }
+    }
+
+    return result;
+}
+
+QPolygon FilterManager::selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color)
+{
+    if (image.isNull() || !image.rect().contains(pos))
+        return QPolygon();
+
+    const QImage img = image.convertToFormat(QImage::Format_ARGB32);
+    const int w = img.width();
+    const int h = img.height();
+    const QVector<char> mask = matchMask(img, pos, tolerance, color);
 
     auto selected = [&](int x, int y) {
         return x >= 0 && x < w && y >= 0 && y < h && mask[y * w + x];

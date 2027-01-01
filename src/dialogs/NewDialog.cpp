@@ -25,6 +25,7 @@
 #include <QMouseEvent>
 #include <QColorDialog>
 #include <QSettings>
+#include <QSignalBlocker>
 
 #include "NewDialog.h"
 #include "ui_NewDialog.h"
@@ -106,25 +107,7 @@ void NewDialog::setImageSize(QSize size)
     width_px = size.width();
     height_px = size.height();
 
-    if (currentUnit == PCT) {
-        // Base must be updated before the spinboxes so valueChanged uses the right base
-        base_width_px  = size.width();
-        base_height_px = size.height();
-        ui->imageWvalue->blockSignals(true);
-        ui->imageHvalue->blockSignals(true);
-        ui->imageWvalue->setValue(100.0);
-        ui->imageHvalue->setValue(100.0);
-        ui->imageWvalue->blockSignals(false);
-        ui->imageHvalue->blockSignals(false);
-        width_px  = base_width_px;
-        height_px = base_height_px;
-        ui->pixelWvalue->setValue(width_px);
-        ui->pixelHvalue->setValue(height_px);
-        ui->memoryValue->setValue((((width_px * height_px) * 3) / 1024) / 1024);
-    } else {
-        ui->imageWvalue->setValue(size.width());
-        ui->imageHvalue->setValue(size.height());
-    }
+    on_imageWHcombo_currentIndexChanged(currentUnit);
 }
 
 QColor NewDialog::backgroundColor() const
@@ -140,8 +123,8 @@ bool NewDialog::backgroundColorEnabled()
 
 void NewDialog::on_buttonBox_accepted()
 {
-    m_chosenSize.setWidth(width_px);
-    m_chosenSize.setHeight(height_px);
+    m_chosenSize.setWidth(qRound(width_px));
+    m_chosenSize.setHeight(qRound(height_px));
 
     // Don't persist Percent as the shared unit — it is only meaningful for ResizeImage
     if(currentUnit != PCT)
@@ -233,6 +216,13 @@ void NewDialog::on_imageWHcombo_currentIndexChanged(int index)
     if(ui->imageResCombo->currentIndex() == PPM)
         resoulution_in = resoulution_in * CM_IN_INCH;
 
+    // This only changes how the size is displayed. Without blocking, the rounded
+    // display values would be converted back and alter the pixel size.
+    const QSignalBlocker widthBlocker(ui->imageWvalue);
+    const QSignalBlocker heightBlocker(ui->imageHvalue);
+    width_px = qMax(width_px, 1.0f);
+    height_px = qMax(height_px, 1.0f);
+
     if(index == PX)
     {
         currentUnit = index;
@@ -267,6 +257,10 @@ void NewDialog::on_imageWHcombo_currentIndexChanged(int index)
         ui->imageWvalue->setValue(base_width_px  > 0 ? width_px  / base_width_px  * 100.0f : 100.0f);
         ui->imageHvalue->setValue(base_height_px > 0 ? height_px / base_height_px * 100.0f : 100.0f);
     }
+
+    ui->pixelWvalue->setValue(width_px);
+    ui->pixelHvalue->setValue(height_px);
+    ui->memoryValue->setValue((((width_px * height_px) * 3)/1024)/1024);
 }
 
 void NewDialog::on_imageRvalue_valueChanged(double value)

@@ -42,6 +42,7 @@ class PaintBrushAdvSettingsWidget;
 class SprayCanSettingsWidget;
 class LineSettingsWidget;
 class MagicWandSettingsWidget;
+class PaintBucketSettingsWidget;
 class StampSettingsWidget;
 class BlurSettingsWidget;
 class EraserSettingsWidget;
@@ -131,6 +132,7 @@ private slots:
     void onSprayCanSettingsChanged();
     void onLineSettingsChanged();
     void onMagicWandSettingsChanged();
+    void onPaintBucketSettingsChanged();
     void onStampSettingsChanged();
     void onBlurSettingsChanged();
     void onEraserSettingsChanged();
@@ -287,6 +289,7 @@ private:
 
     void applyThreadedFilter(QString filterName, double doubleVal = 0.0, std::function<void(PaintWidget*)> postProcess = nullptr);
     void applyThreadedFilterMP(QString filterName, double doubleVal = 0.0);
+    void updateBusyState();
     // Apply a filtered image to a widget, compositing inside the active
     // selection only when the result has the same dimensions as the original.
     void applyFilteredImage(PaintWidget *widget, const QImage &original, const QImage &filtered);
@@ -307,6 +310,7 @@ private:
     SprayCanSettingsWidget *m_scSettingsWidget;
     LineSettingsWidget *m_lineSettingsWidget;
     MagicWandSettingsWidget *m_magicWandSettingsWidget;
+    PaintBucketSettingsWidget *m_paintBucketSettingsWidget;
     StampSettingsWidget *m_stampSettingsWidget;
     BlurSettingsWidget *m_blurSettingsWidget;
     EraserSettingsWidget *m_eraserSettingsWidget;
