@@ -412,22 +412,27 @@ void MainWindow::addSettingsWidgets()
 
 void MainWindow::applyThreadedFilter(QString filterName, double dV, std::function<void(PaintWidget*)> postProcess)
 {
+    PaintWidget *widget = getCurrentPaintWidget();
+    // A disabled canvas already has a filter or fill running on it.
+    if (!widget || !widget->isEnabled())
+        return;
+
+    // The worker must not have a parent, or moveToThread() fails.
     QThread *thread = new QThread();
     FilterWorker *worker = new FilterWorker();
     worker->setFilter(filterName);
-
-    PaintWidget *widget = getCurrentPaintWidget();
-    if(widget)
-    worker->setImage(widget->image());
+    const QImage original = widget->image();
+    worker->setImage(original);
     worker->setDoubleVal(dV);
-    worker->setParent(this);
     worker->moveToThread(thread);
 
-    const QImage original = widget ? widget->image() : QImage();
     // Disable canvas editing while filters in progress. Re-enable when finished.
-    if (widget)
-        widget->setEnabled(false);
+    widget->setEnabled(false);
+    updateBusyState();
     connect(thread, SIGNAL(started()), worker, SLOT(process()));
+    connect(worker, &FilterWorker::filterProcessFinished, thread, &QThread::quit);
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     connect(worker, &FilterWorker::filterError, this, [this](const QString &message) {
         showError(message);
     });
@@ -438,6 +443,7 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
                 postProcess(widget);
             widget->setEnabled(true);
         }
+        updateBusyState();
         batchLbl->setText(tr("Ready"));
     });
     thread->start();
@@ -445,24 +451,37 @@ void MainWindow::applyThreadedFilter(QString filterName, double dV, std::functio
     batchLbl->setText(tr("Working..."));
 }
 
+// Blocks menu, toolbar and shortcut edits that a running filter would overwrite.
+void MainWindow::updateBusyState()
+{
+    PaintWidget *widget = getCurrentPaintWidget();
+    const bool idle = !widget || widget->isEnabled();
+    ui->menuBar->setEnabled(idle);
+    ui->mainToolBar->setEnabled(idle);
+    ui->toolBar->setEnabled(idle);
+}
+
 void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
 {
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (!widget || !widget->isEnabled())
+        return;
+
     QThread *thread = new QThread();
     FilterWorkerMP *worker = new FilterWorkerMP();
     worker->setFilter(filterName);
-
-    PaintWidget *widget = getCurrentPaintWidget();
-    if(widget)
-    worker->setImage(widget->image());
+    const QImage original = widget->image();
+    worker->setImage(original);
     worker->setDoubleVal(dV);
-    worker->setParent(this);
     worker->moveToThread(thread);
 
-    const QImage original = widget ? widget->image() : QImage();
     // Disable canvas editing while filters in progress. Re-enable when finished.
-    if (widget)
-        widget->setEnabled(false);
+    widget->setEnabled(false);
+    updateBusyState();
     connect(thread, SIGNAL(started()), worker, SLOT(process()));
+    connect(worker, &FilterWorkerMP::filterProcessFinished, thread, &QThread::quit);
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     connect(worker, &FilterWorkerMP::filterError, this, [this](const QString &message) {
         showError(message);
     });
@@ -471,6 +490,7 @@ void MainWindow::applyThreadedFilterMP(QString filterName, double dV)
             applyFilteredImage(widget, original, image);
             widget->setEnabled(true);
         }
+        updateBusyState();
         batchLbl->setText(tr("Ready"));
     });
     thread->start();
@@ -640,6 +660,7 @@ void MainWindow::showFilterDialog(IFilterPlugin* plugin)
     dlg->deleteLater();
 
     w->setEnabled(false);
+    updateBusyState();
     batchLbl->setText(tr("Working..."));
 
     QThread *thread = new QThread(this);
@@ -653,6 +674,7 @@ void MainWindow::showFilterDialog(IFilterPlugin* plugin)
             applyFilteredImage(w, original, image);
             w->setEnabled(true);
         }
+        updateBusyState();
         batchLbl->setText(tr("Ready"));
     });
     connect(worker, &PluginFilterWorker::filterProcessFinished,
@@ -1885,14 +1907,8 @@ void MainWindow::on_actionDustReduction_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("dustreduction");
-        }
-        else
-        {
-            applyThreadedFilterMP("dustreduction");
-        }
+        // Not sliced: frame detection needs to see the whole image.
+        applyThreadedFilter("dustreduction");
     }
 }
 
@@ -1915,14 +1931,7 @@ void MainWindow::on_actionImpulse_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("impulseNoise");
-        }
-        else
-        {
-            applyThreadedFilterMP("impulseNoise");
-        }
+        applyThreadedFilterMP("impulseNoise");
     }
 }
 
@@ -1931,14 +1940,7 @@ void MainWindow::on_actionLaplacian_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("laplacianNoise");
-        }
-        else
-        {
-            applyThreadedFilterMP("laplacianNoise");
-        }
+        applyThreadedFilterMP("laplacianNoise");
     }
 }
 
@@ -1947,14 +1949,7 @@ void MainWindow::on_actionPoisson_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("poissonNoise");
-        }
-        else
-        {
-            applyThreadedFilterMP("poissonNoise");
-        }
+        applyThreadedFilterMP("poissonNoise");
     }
 }
 
@@ -2012,14 +2007,7 @@ void MainWindow::on_actionOil_Paint_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("oil");
-        }
-        else
-        {
-            applyThreadedFilterMP("oil");
-        }
+        applyThreadedFilterMP("oil");
     }
 }
 
@@ -3251,6 +3239,7 @@ void MainWindow::onSubWindowActivated(QMdiSubWindow *window)
 {
     // Reset clone stamp position so it doesn't carry over between workspaces
     STAMP_TOOL->reset();
+    updateBusyState();
     // Only refresh tools when a real subwindow is activated. When window is
     // null (e.g. focus moved to a dock widget or toolbar), calling refreshTools()
     // triggers clearToolpalette() which hides the focused settings widget, causing
@@ -3639,14 +3628,7 @@ void MainWindow::on_actionContrastplus_triggered()
 
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("contrastplus");
-        }
-        else
-        {
-            applyThreadedFilterMP("contrastplus");
-        }
+        applyThreadedFilterMP("contrastplus");
     }
 }
 
@@ -3655,14 +3637,7 @@ void MainWindow::on_actionContrastminus_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("contrastminus");
-        }
-        else
-        {
-            applyThreadedFilterMP("contrastminus");
-        }
+        applyThreadedFilterMP("contrastminus");
     }
 }
 
@@ -3671,14 +3646,7 @@ void MainWindow::on_actionSaturationplus_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("saturationplus");
-        }
-        else
-        {
-            applyThreadedFilterMP("saturationplus");
-        }
+        applyThreadedFilterMP("saturationplus");
     }
 }
 
@@ -3687,14 +3655,7 @@ void MainWindow::on_actionSaturationminus_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("saturationminus");
-        }
-        else
-        {
-            applyThreadedFilterMP("saturationminus");
-        }
+        applyThreadedFilterMP("saturationminus");
     }
 }
 
@@ -3703,14 +3664,7 @@ void MainWindow::on_actionGammaCorrectplus_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("gammacorrectplus");
-        }
-        else
-        {
-            applyThreadedFilterMP("gammacorrectplus");
-        }
+        applyThreadedFilterMP("gammacorrectplus");
     }
 }
 
@@ -3719,14 +3673,7 @@ void MainWindow::on_actionGammaCorrectminus_triggered()
     PaintWidget *widget = getCurrentPaintWidget();
     if (widget)
     {
-        if(QSysInfo::productType() == "windows")
-        {
-            applyThreadedFilter("gammacorrectminus");
-        }
-        else
-        {
-            applyThreadedFilterMP("gammacorrectminus");
-        }
+        applyThreadedFilterMP("gammacorrectminus");
     }
 }
 

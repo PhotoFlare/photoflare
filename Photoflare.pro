@@ -32,6 +32,14 @@ win32-msvc {
     QMAKE_CXXFLAGS += /wd4828
 }
 
+# OpenMP for the multi-threaded filters on Windows. MSVC links vcomp140.dll
+# automatically; it has to ship with the application.
+win32-msvc: QMAKE_CXXFLAGS += /openmp
+win32-g++ {
+    QMAKE_CXXFLAGS += -fopenmp
+    LIBS += -fopenmp
+}
+
 # Project settings for Linux and Hurd. Adjust the paths as needed on your system.
 linux|hurd {
     INCLUDEPATH += /usr/include/GraphicsMagick
