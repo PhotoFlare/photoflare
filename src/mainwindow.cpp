@@ -92,6 +92,7 @@
 #include "dialogs/outerframedialog.h"
 #include "dialogs/dropshadowdialog.h"
 #include "dialogs/huedialog.h"
+#include "dialogs/shadowshighlightsdialog.h"
 #include "dialogs/compressiondialog.h"
 #include "dialogs/transparentdialog.h"
 #include "dialogs/batchdialog.h"
@@ -1825,6 +1826,22 @@ void MainWindow::on_actionHue_variation_triggered()
             {
                 applyFilteredImage(widget, widget->image(), FilterManager::instance()->hue(widget->image(), dlg.degrees()));
             }
+        }
+    }
+}
+
+void MainWindow::on_actionShadows_Highlights_triggered()
+{
+    PaintWidget *widget = getCurrentPaintWidget();
+    if (widget)
+    {
+        ShadowsHighlightsDialog dlg(this, widget->image());
+        if (dlg.exec() && !dlg.isIdentity())
+        {
+            applyFilteredImage(widget, widget->image(),
+                               FilterManager::instance()->applyShadowsHighlights(
+                                   widget->image(), dlg.shadows(),
+                                   dlg.highlights(), dlg.radius()));
         }
     }
 }

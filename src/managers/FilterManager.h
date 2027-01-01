@@ -79,6 +79,15 @@ public:
     QImage deSpeckle(const QImage &image);
     QImage outsideFrame(const QImage &image, int width, QColor color);
     QImage autoLevels(const QImage &image);
+    // Shadows/Highlights adjustment. shadows and highlights are amounts
+    // in 0..100 (0 = no change): higher shadows lifts dark areas,
+    // higher highlights recovers (darkens) bright areas. radius is the
+    // tonal-mask blur radius in pixels (clamped to 0..100). Alpha is
+    // preserved; colours are unpremultiplied before the adjustment and
+    // repremultiplied after. shadows == highlights == 0 is an exact
+    // no-op returning the input image unchanged.
+    QImage applyShadowsHighlights(const QImage &image, int shadows,
+                                  int highlights, int radius);
     QImage autoContrast(const QImage &image);
     QImage floodFill(const QImage &image, const QPoint &pos, const QColor &color, int tolerance);
     QPolygon selectArea(const QImage &image, const QPoint &pos, int tolerance, bool color);
